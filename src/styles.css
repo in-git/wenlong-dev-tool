@@ -619,22 +619,6 @@ input:focus-visible {
   flex: 0 0 auto;
 }
 
-.card-cmd {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--text-3);
-  min-width: 0;
-}
-.card-cmd span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ---------- Status ---------- */
 .status {
   display: inline-flex;

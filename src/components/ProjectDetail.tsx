@@ -14,7 +14,7 @@ interface Props {
   onRestart: () => void;
   onRunScript: (command: string) => void;
   onOpenLink: () => void;
-  onSaveCommand: (command: string) => Promise<void>;
+  onRunCommand: (command: string) => Promise<void>;
   onReveal: () => void;
   onClearLogs: () => void;
   onCopyLogs: () => void;
@@ -31,7 +31,7 @@ export default function ProjectDetail({
   onRestart,
   onRunScript,
   onOpenLink,
-  onSaveCommand,
+  onRunCommand,
   onReveal,
   onClearLogs,
   onCopyLogs,
@@ -43,7 +43,7 @@ export default function ProjectDetail({
   const active = status === "running" || status === "starting";
 
   const [command, setCommand] = useState(project.startCommand);
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const termRef = useRef<HTMLDivElement>(null);
 
@@ -57,15 +57,14 @@ export default function ProjectDetail({
     }
   }, [logs, autoScroll]);
 
-  const dirty = command.trim() !== project.startCommand.trim() && command.trim().length > 0;
-
-  const save = async () => {
-    if (!dirty) return;
-    setSaving(true);
+  const submit = async () => {
+    const value = command.trim();
+    if (!value) return;
+    setPending(true);
     try {
-      await onSaveCommand(command.trim());
+      await onRunCommand(value);
     } finally {
-      setSaving(false);
+      setPending(false);
     }
   };
 
@@ -160,12 +159,16 @@ export default function ProjectDetail({
             spellCheck={false}
             onChange={(e) => setCommand(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void save();
+              if (e.key === "Enter") void submit();
             }}
             placeholder="输入启动命令"
           />
-          <button className="btn btn-secondary" disabled={!dirty || saving} onClick={() => void save()}>
-            {saving ? "保存中" : "保存"}
+          <button
+            className="btn btn-primary"
+            disabled={!command.trim() || pending}
+            onClick={() => void submit()}
+          >
+            {pending ? "运行中" : "运行"}
           </button>
         </div>
 

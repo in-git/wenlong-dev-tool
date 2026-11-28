@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, FolderOpen, Loader2, Play, QrCode, RotateCw, Square, Terminal, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, FolderOpen, Loader2, Play, QrCode, RotateCw, Square, Trash2 } from "lucide-react";
 import { kindMeta, shortPath, STATUS_TEXT } from "../kinds";
 import type { Project, RunState } from "../types";
 import Tip from "./Tip";
@@ -127,11 +127,6 @@ export default function ProjectCard({
             </Tip>
           )}
         </div>
-      </div>
-
-      <div className="card-cmd" title={project.startCommand}>
-        <Terminal size={11} />
-        <span>{project.startCommand}</span>
       </div>
     </article>
   );

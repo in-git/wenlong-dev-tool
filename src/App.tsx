@@ -307,6 +307,23 @@ export default function App() {
     [notify],
   );
 
+  const runCommand = useCallback(
+    async (id: string, command: string) => {
+      const value = command.trim();
+      if (!value) return;
+      const target = projects.find((item) => item.id === id);
+      try {
+        if (!target || value !== target.startCommand.trim()) {
+          await saveCommand(id, value);
+        }
+        await runScript(id, value);
+      } catch {
+        // saveCommand 已提示错误
+      }
+    },
+    [projects, saveCommand, runScript],
+  );
+
   const requestRemove = useCallback((project: Project) => {
     setPendingRemove(project);
   }, []);
@@ -518,7 +535,7 @@ export default function App() {
             onRestart={() => void restart(selectedProject.id)}
             onRunScript={(command) => void runScript(selectedProject.id, command)}
             onOpenLink={() => void openLink(selectedProject)}
-            onSaveCommand={(command) => saveCommand(selectedProject.id, command)}
+            onRunCommand={(command) => runCommand(selectedProject.id, command)}
             onReveal={() => void openInExplorer(selectedProject.path)}
             onClearLogs={() => setLogs((prev) => ({ ...prev, [selectedProject.id]: [] }))}
             onCopyLogs={() => copyLogs(logs[selectedProject.id] ?? [])}
