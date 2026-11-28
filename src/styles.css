@@ -124,6 +124,7 @@ input:focus-visible {
 
 .traffic {
   display: flex;
+  justify-content: flex-end;
   gap: 8px;
   width: 70px;
 }
@@ -168,10 +169,10 @@ input:focus-visible {
   color: var(--text-2);
 }
 
-.titlebar-right {
+.titlebar-left {
   width: 70px;
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 .ghost-icon {

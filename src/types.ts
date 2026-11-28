@@ -28,6 +28,7 @@ export interface Project {
   description: string | null;
   scripts: ProjectScript[];
   addedAt: number;
+  runCount: number;
 }
 
 export interface AddOutcome {

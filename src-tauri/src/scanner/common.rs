@@ -37,6 +37,7 @@ pub fn make_project(
         description,
         scripts,
         added_at: 0,
+        run_count: 0,
     }
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, ExternalLink, Play, RotateCw, Square, X } from "lucide-react";
+import { Copy, ExternalLink, Play, X } from "lucide-react";
 import { formatTime, kindMeta, STATUS_TEXT } from "../kinds";
 import type { LogLine, Project, RunState } from "../types";
 import Tip from "./Tip";
@@ -10,8 +10,6 @@ interface Props {
   logs: LogLine[];
   onClose: () => void;
   onStart: () => void;
-  onStop: () => void;
-  onRestart: () => void;
   onRunScript: (command: string) => void;
   onOpenLink: () => void;
   onRunCommand: (command: string) => Promise<void>;
@@ -27,8 +25,6 @@ export default function ProjectDetail({
   logs,
   onClose,
   onStart,
-  onStop,
-  onRestart,
   onRunScript,
   onOpenLink,
   onRunCommand,
@@ -39,7 +35,6 @@ export default function ProjectDetail({
 }: Props) {
   const meta = kindMeta(project.kind);
   const status = run?.status ?? "stopped";
-  const busy = status === "starting" || status === "installing" || status === "stopping";
   const active = status === "running" || status === "starting";
 
   const [command, setCommand] = useState(project.startCommand);
@@ -90,20 +85,7 @@ export default function ProjectDetail({
               </button>
             </Tip>
           ) : null}
-          {active ? (
-            <>
-              <Tip label="重启" placement="bottom">
-                <button className="icon-btn" onClick={onRestart} disabled={busy}>
-                  <RotateCw size={14} />
-                </button>
-              </Tip>
-              <Tip label="停止" placement="bottom">
-                <button className="icon-btn danger" onClick={onStop} disabled={busy}>
-                  <Square size={13} fill="currentColor" />
-                </button>
-              </Tip>
-            </>
-          ) : (
+          {active ? null : (
             <Tip label="启动" placement="bottom">
               <button className="icon-btn primary" onClick={onStart}>
                 <Play size={13} fill="currentColor" />
@@ -129,6 +111,10 @@ export default function ProjectDetail({
           <div>
             <label>版本</label>
             <span>{project.version ?? "—"}</span>
+          </div>
+          <div>
+            <label>运行次数</label>
+            <span>{project.runCount}</span>
           </div>
           <div>
             <label>端口</label>

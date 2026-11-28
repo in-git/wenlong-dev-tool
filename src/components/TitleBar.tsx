@@ -12,6 +12,16 @@ export default function TitleBar({ dark, onToggleTheme }: Props) {
 
   return (
     <header className="titlebar" data-tauri-drag-region>
+      <div className="titlebar-left">
+        <Tip label="切换外观" placement="bottom">
+          <button className="ghost-icon" onClick={onToggleTheme} aria-label="切换外观">
+            {dark ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        </Tip>
+      </div>
+      <div className="title" data-tauri-drag-region>
+        文龙开发工具箱
+      </div>
       <div className="traffic">
         <button className="dot close" onClick={() => void win.close()} aria-label="关闭">
           <X size={8} strokeWidth={3.2} />
@@ -22,16 +32,6 @@ export default function TitleBar({ dark, onToggleTheme }: Props) {
         <button className="dot max" onClick={() => void win.toggleMaximize()} aria-label="最大化">
           <Plus size={8} strokeWidth={3.2} />
         </button>
-      </div>
-      <div className="title" data-tauri-drag-region>
-        文龙开发工具箱
-      </div>
-      <div className="titlebar-right">
-        <Tip label="切换外观" placement="bottom">
-          <button className="ghost-icon" onClick={onToggleTheme} aria-label="切换外观">
-            {dark ? <Sun size={14} /> : <Moon size={14} />}
-          </button>
-        </Tip>
       </div>
     </header>
   );

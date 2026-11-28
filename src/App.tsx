@@ -205,6 +205,11 @@ export default function App() {
       try {
         const pid = await startProject(id, command);
         setRuns((prev) => ({ ...prev, [id]: { status: "running", pid } }));
+        setProjects((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, runCount: item.runCount + 1 } : item,
+          ),
+        );
       } catch (error) {
         setRuns((prev) => ({ ...prev, [id]: { status: "error" } }));
         notify(String(error), "error");
@@ -231,6 +236,11 @@ export default function App() {
       try {
         const pid = await restartProject(id, command);
         setRuns((prev) => ({ ...prev, [id]: { status: "running", pid } }));
+        setProjects((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, runCount: item.runCount + 1 } : item,
+          ),
+        );
       } catch (error) {
         setRuns((prev) => ({ ...prev, [id]: { status: "error" } }));
         notify(String(error), "error");
@@ -407,7 +417,7 @@ export default function App() {
     if (filter === "running") list = list.filter((project) => isActive(runs[project.id]));
     if (filter === "stopped") list = list.filter((project) => !isActive(runs[project.id]));
     if (category !== "all") list = list.filter((project) => matchCategory(project, category));
-    return list;
+    return [...list].sort((a, b) => b.runCount - a.runCount);
   }, [projects, runs, filter, category]);
 
   const selectedProject = projects.find((project) => project.id === selected) ?? null;
@@ -531,8 +541,6 @@ export default function App() {
             logs={logs[selectedProject.id] ?? []}
             onClose={() => setSelected(null)}
             onStart={() => void start(selectedProject.id)}
-            onStop={() => void stop(selectedProject.id)}
-            onRestart={() => void restart(selectedProject.id)}
             onRunScript={(command) => void runScript(selectedProject.id, command)}
             onOpenLink={() => void openLink(selectedProject)}
             onRunCommand={(command) => runCommand(selectedProject.id, command)}

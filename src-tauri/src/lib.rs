@@ -112,6 +112,16 @@ fn rescan_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
         .iter()
         .map(|project| project.path.clone())
         .collect();
+    let run_counts: std::collections::HashMap<String, i64> = inner
+        .projects
+        .lock()
+        .map(|projects| {
+            projects
+                .iter()
+                .map(|project| (project.path.to_lowercase(), project.run_count))
+                .collect()
+        })
+        .unwrap_or_default();
 
     let pids: Vec<u32> = inner
         .running
@@ -140,6 +150,10 @@ fn rescan_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
             }
             seen.push(project.path.clone());
             project.added_at = process::now_ms() as i64;
+            project.run_count = run_counts
+                .get(&project.path.to_lowercase())
+                .copied()
+                .unwrap_or(0);
             if let Ok(mut projects) = inner.projects.lock() {
                 projects.push(project);
             }
@@ -275,6 +289,12 @@ fn start_inner(
             },
         );
     }
+    if let Ok(mut projects) = state.projects.lock() {
+        if let Some(project) = projects.iter_mut().find(|project| project.id == id) {
+            project.run_count += 1;
+        }
+    }
+    persist(state);
 
     let _ = app.emit(
         "project-status",

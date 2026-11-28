@@ -37,6 +37,8 @@ pub struct Project {
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,
     pub added_at: i64,
+    #[serde(default)]
+    pub run_count: i64,
 }
 
 pub struct ScanResult {
