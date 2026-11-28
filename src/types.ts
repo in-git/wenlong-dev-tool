@@ -1,0 +1,80 @@
+export type ProjectKind =
+  | "node"
+  | "java"
+  | "kotlin"
+  | "python"
+  | "rust"
+  | "go"
+  | "php"
+  | "dotnet"
+  | "ruby"
+  | "other";
+
+export interface ProjectScript {
+  name: string;
+  command: string;
+  port: number | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  kind: ProjectKind;
+  framework: string | null;
+  version: string | null;
+  startCommand: string;
+  port: number | null;
+  description: string | null;
+  scripts: ProjectScript[];
+  addedAt: number;
+}
+
+export interface AddOutcome {
+  added: Project[];
+  duplicates: Project[];
+  scannedDirs: number;
+  truncated: boolean;
+}
+
+export interface RunningInfo {
+  id: string;
+  pid: number;
+  command: string;
+  startedAt: number;
+}
+
+export type RunStatus = "starting" | "installing" | "running" | "stopping" | "stopped" | "error";
+
+export interface StatusEvent {
+  id: string;
+  status: RunStatus;
+  pid?: number;
+  exitCode?: number | null;
+}
+
+export interface LogEvent {
+  id: string;
+  stream: "stdout" | "stderr";
+  line: string;
+  ts: number;
+}
+
+export interface PortEvent {
+  id: string;
+  port: number;
+}
+
+export interface LogLine {
+  stream: "stdout" | "stderr";
+  line: string;
+  ts: number;
+}
+
+export interface RunState {
+  status: RunStatus;
+  pid?: number | null;
+  exitCode?: number | null;
+  /** 程序是否已在日志中输出真实端口（即启动完成，链接可用） */
+  ready?: boolean;
+}
