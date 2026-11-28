@@ -51,6 +51,7 @@ export default function App() {
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
   const [qrProject, setQrProject] = useState<Project | null>(null);
   const [closePrompt, setClosePrompt] = useState(false);
+  const [pendingRescan, setPendingRescan] = useState(false);
 
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("wl-theme");
@@ -306,11 +307,7 @@ export default function App() {
     await Promise.all(targets.map((project) => stop(project.id)));
   }, [projects, runs, stop]);
 
-  const rescanAll = useCallback(async () => {
-    if (projects.length === 0) {
-      notify("暂无可重新扫描的项目");
-      return;
-    }
+  const performRescan = useCallback(async () => {
     setScanning(true);
     try {
       const list = await rescanProjects();
@@ -324,7 +321,19 @@ export default function App() {
     } finally {
       setScanning(false);
     }
-  }, [projects.length, notify]);
+  }, [notify]);
+
+  const rescanAll = useCallback(() => {
+    if (projects.length === 0) {
+      notify("暂无可重新扫描的项目");
+      return;
+    }
+    if (projects.some((project) => isActive(runs[project.id]))) {
+      setPendingRescan(true);
+      return;
+    }
+    void performRescan();
+  }, [projects, runs, notify, performRescan]);
 
   const saveCommand = useCallback(
     async (id: string, command: string) => {
@@ -648,6 +657,43 @@ export default function App() {
                   }}
                 >
                   后台运行
+                </button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
+      <Modal
+        isOpen={pendingRescan}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setPendingRescan(false);
+        }}
+      >
+        <Modal.Backdrop>
+          <Modal.Container size="sm" placement="center">
+            <Modal.Dialog>
+              <Modal.CloseTrigger />
+              <Modal.Header>
+                <Modal.Heading>重新扫描项目</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body>
+                <p className="modal-text">
+                  重新扫描会先停止所有正在运行的项目服务，确定继续吗？
+                </p>
+              </Modal.Body>
+              <Modal.Footer>
+                <button className="btn btn-secondary" onClick={() => setPendingRescan(false)}>
+                  取消
+                </button>
+                <button
+                  className="btn btn-danger"
+                  onClick={() => {
+                    setPendingRescan(false);
+                    void performRescan();
+                  }}
+                >
+                  继续扫描
                 </button>
               </Modal.Footer>
             </Modal.Dialog>
