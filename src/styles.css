@@ -621,63 +621,36 @@ input:focus-visible {
 }
 
 /* ---------- Status ---------- */
-.status {
+.pstatus {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 500;
-  background: var(--pill);
-  color: var(--text-2);
-  white-space: nowrap;
-}
-.status-dot {
-  width: 6px;
-  height: 6px;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
   border-radius: 50%;
-  background: currentColor;
+  color: var(--text-3);
+  background: var(--pill);
+  transition: color 180ms ease, background 180ms ease;
 }
-.status.running {
-  background: rgba(52, 199, 89, 0.14);
+.pstatus.running {
   color: #248a3d;
+  background: rgba(52, 199, 89, 0.14);
 }
-.status.running .status-dot {
-  animation: pulse 1.8s ease-in-out infinite;
-}
-.status.starting,
-.status.installing,
-.status.stopping {
-  background: rgba(255, 159, 10, 0.14);
+.pstatus.pending {
   color: #b26a00;
+  background: rgba(255, 159, 10, 0.14);
 }
-.status.stopping .status-dot {
-  animation: pulse 1.2s ease-in-out infinite;
-}
-.status.error {
-  background: rgba(255, 59, 48, 0.12);
+.pstatus.error {
   color: var(--red);
+  background: rgba(255, 59, 48, 0.12);
 }
 
-:root[data-theme="dark"] .status.running {
+:root[data-theme="dark"] .pstatus.running {
   color: #4cd964;
 }
-:root[data-theme="dark"] .status.starting,
-:root[data-theme="dark"] .status.stopping {
+:root[data-theme="dark"] .pstatus.pending {
   color: #ffb340;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.82);
-  }
 }
 
 .spin {
@@ -799,7 +772,7 @@ input:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.drawer-title .status {
+.drawer-title .pstatus {
   align-self: flex-start;
 }
 

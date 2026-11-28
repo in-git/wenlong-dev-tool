@@ -73,15 +73,6 @@ export function kindMeta(kind: string): KindMeta {
   return KIND_META[kind as ProjectKind] ?? KIND_META.other;
 }
 
-export const STATUS_TEXT: Record<string, string> = {
-  starting: "启动中",
-  installing: "安装依赖中",
-  running: "运行中",
-  stopping: "停止中",
-  stopped: "已停止",
-  error: "异常退出",
-};
-
 export function shortPath(path: string, max = 46): string {
   if (path.length <= max) return path;
   const parts = path.split(/[\\/]/);

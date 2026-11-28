@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, ExternalLink, Play, X } from "lucide-react";
-import { formatTime, kindMeta, STATUS_TEXT } from "../kinds";
+import { formatTime, kindMeta } from "../kinds";
 import type { LogLine, Project, RunState } from "../types";
 import Tip from "./Tip";
+import StatusIcon from "./StatusIcon";
 
 interface Props {
   project: Project;
@@ -72,11 +73,7 @@ export default function ProjectDetail({
         </div>
         <div className="drawer-title">
           <h2 title={project.name}>{project.name}</h2>
-          <span className={`status ${status}`}>
-            <i className="status-dot" />
-            {STATUS_TEXT[status] ?? status}
-            {status === "stopped" && run?.exitCode != null ? ` · 退出码 ${run.exitCode}` : ""}
-          </span>
+          <StatusIcon status={status} exitCode={run?.exitCode} placement="bottom" />
         </div>
         <div className="drawer-actions">
           {project.kind === "node" && project.port && active ? (
