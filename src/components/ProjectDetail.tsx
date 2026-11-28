@@ -38,6 +38,7 @@ export default function ProjectDetail({
   const active = status === "running" || status === "starting";
 
   const [command, setCommand] = useState(project.startCommand);
+  const [script, setScript] = useState("");
   const [pending, setPending] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const termRef = useRef<HTMLDivElement>(null);
@@ -161,24 +162,36 @@ export default function ProjectDetail({
         {project.scripts.length > 0 ? (
           <>
             <div className="section-title">启动脚本</div>
-            <select
-              className="script-select"
-              value=""
-              onChange={(event) => {
-                const script = project.scripts.find((item) => item.name === event.target.value);
-                if (script) onRunScript(script.command);
-              }}
-            >
-              <option value="" disabled>
-                选择脚本直接启动…
-              </option>
-              {project.scripts.map((script) => (
-                <option key={script.name} value={script.name}>
-                  {script.name}
-                  {script.port ? ` · :${script.port}` : ""}
+            <div className="script-row">
+              <select
+                className="script-select"
+                value={script}
+                onChange={(event) => setScript(event.target.value)}
+              >
+                <option value="" disabled>
+                  选择脚本直接启动…
                 </option>
-              ))}
-            </select>
+                {project.scripts.map((item) => (
+                  <option key={item.name} value={item.name}>
+                    {item.name}
+                    {item.port ? ` · :${item.port}` : ""}
+                  </option>
+                ))}
+              </select>
+              <Tip label="启动" placement="bottom">
+                <button
+                  className="icon-btn primary"
+                  disabled={!script}
+                  aria-label="启动脚本"
+                  onClick={() => {
+                    const target = project.scripts.find((item) => item.name === script);
+                    if (target) onRunScript(target.command);
+                  }}
+                >
+                  <Play size={13} fill="currentColor" />
+                </button>
+              </Tip>
+            </div>
           </>
         ) : null}
 

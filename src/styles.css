@@ -923,8 +923,15 @@ input:focus-visible {
   font-size: 11.5px;
 }
 
+.script-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .script-select {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 30px;
   padding: 0 9px;
   border: 1px solid var(--border);
