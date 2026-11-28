@@ -26,3 +26,7 @@ export const listRunning = () => invoke<RunningInfo[]>("list_running");
 
 export const openInExplorer = (path: string) =>
   invoke<void>("open_in_explorer", { path });
+
+export const hideMainWindow = () => invoke<void>("hide_main_window");
+
+export const quitApp = () => invoke<void>("quit_app");

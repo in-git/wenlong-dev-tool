@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Modal, Toast, toast } from "@heroui/react";
@@ -14,9 +15,11 @@ import ProjectCard from "./components/ProjectCard";
 import ProjectDetail from "./components/ProjectDetail";
 import Tip from "./components/Tip";
 import {
+  hideMainWindow,
   listProjects,
   listRunning,
   openInExplorer,
+  quitApp,
   removeProject,
   rescanProjects,
   restartProject,
@@ -47,6 +50,7 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
   const [qrProject, setQrProject] = useState<Project | null>(null);
+  const [closePrompt, setClosePrompt] = useState(false);
 
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("wl-theme");
@@ -126,6 +130,27 @@ export default function App() {
       void statusSub.then((fn) => fn());
       void logSub.then((fn) => fn());
       void portSub.then((fn) => fn());
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow()
+      .onCloseRequested((event) => {
+        event.preventDefault();
+        setClosePrompt(true);
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
     };
   }, []);
 
@@ -421,6 +446,8 @@ export default function App() {
   }, [projects, runs, filter, category]);
 
   const selectedProject = projects.find((project) => project.id === selected) ?? null;
+  const allStarted =
+    projects.length > 0 && projects.every((project) => isActive(runs[project.id]));
   const title = CATEGORY_META.find((meta) => meta.key === category)?.label ?? "全部项目";
 
   return (
@@ -459,16 +486,18 @@ export default function App() {
               ))}
             </div>
             <div className="action-buttons">
-              <Tip label="一键启动" placement="bottom">
-                <button
-                  className="btn btn-secondary btn-icon"
-                  onClick={() => void startAll()}
-                  disabled={projects.length === 0}
-                  aria-label="一键启动"
-                >
-                  <Play size={13} fill="currentColor" />
-                </button>
-              </Tip>
+              {!allStarted ? (
+                <Tip label="一键启动" placement="bottom">
+                  <button
+                    className="btn btn-secondary btn-icon"
+                    onClick={() => void startAll()}
+                    disabled={projects.length === 0}
+                    aria-label="一键启动"
+                  >
+                    <Play size={13} fill="currentColor" />
+                  </button>
+                </Tip>
+              ) : null}
               <Tip label="一键结束" placement="bottom">
                 <button
                   className="btn btn-secondary btn-icon"
@@ -581,6 +610,46 @@ export default function App() {
                   </div>
                 ) : null}
               </Modal.Body>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
+      <Modal
+        isOpen={closePrompt}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setClosePrompt(false);
+        }}
+      >
+        <Modal.Backdrop>
+          <Modal.Container size="sm" placement="center">
+            <Modal.Dialog>
+              <Modal.CloseTrigger />
+              <Modal.Header>
+                <Modal.Heading>关闭工具箱</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body>
+                <p className="modal-text">
+                  是否让项目继续在后台运行？选择「后台运行」后，可从托盘图标重新打开主界面。
+                </p>
+              </Modal.Body>
+              <Modal.Footer>
+                <button className="btn btn-secondary" onClick={() => setClosePrompt(false)}>
+                  取消
+                </button>
+                <button className="btn btn-danger" onClick={() => void quitApp()}>
+                  退出程序
+                </button>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    void hideMainWindow();
+                    setClosePrompt(false);
+                  }}
+                >
+                  后台运行
+                </button>
+              </Modal.Footer>
             </Modal.Dialog>
           </Modal.Container>
         </Modal.Backdrop>
