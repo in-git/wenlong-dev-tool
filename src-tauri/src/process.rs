@@ -31,7 +31,6 @@ pub fn spawn(app: &AppHandle, project: &Project) -> Result<u32, String> {
     let mut command = Command::new("cmd");
     command
         .arg("/C")
-        .arg(&project.start_command)
         .current_dir(&project.path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -40,8 +39,12 @@ pub fn spawn(app: &AppHandle, project: &Project) -> Result<u32, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // 命令原样交给 cmd，避免 std 的引号转义破坏 cd "目录" 这类参数
+        command.raw_arg(&project.start_command);
         command.creation_flags(0x0800_0000);
     }
+    #[cfg(not(windows))]
+    command.arg(&project.start_command);
 
     let mut child = command
         .spawn()
@@ -143,7 +146,6 @@ pub fn install_deps(
 ) -> Result<std::process::Child, String> {
     let mut cmd = Command::new("cmd");
     cmd.arg("/C")
-        .arg(command)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -152,8 +154,11 @@ pub fn install_deps(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        cmd.raw_arg(command);
         cmd.creation_flags(0x0800_0000);
     }
+    #[cfg(not(windows))]
+    cmd.arg(command);
 
     let mut child = cmd
         .spawn()
