@@ -257,6 +257,21 @@ input:focus-visible {
   background: var(--accent-soft);
   color: var(--accent);
 }
+.rail-item:disabled,
+.rail-item.is-disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.rail-item.is-disabled:hover {
+  background: transparent;
+  color: var(--text-2);
+}
+.rail-divider {
+  width: 26px;
+  height: 1px;
+  margin: 7px 0;
+  background: var(--border);
+}
 .rail-spacer {
   flex: 1;
 }
@@ -634,8 +649,24 @@ input:focus-visible {
   transition: color 180ms ease, background 180ms ease;
 }
 .pstatus.running {
+  position: relative;
   color: #248a3d;
   background: rgba(52, 199, 89, 0.14);
+}
+/* 运行中的经典波纹：两层圆环由内向外扩散 */
+.pstatus.running::before,
+.pstatus.running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+  pointer-events: none;
+  animation: status-ripple 2s ease-out infinite;
+}
+.pstatus.running::after {
+  animation-delay: 1s;
 }
 .pstatus.pending {
   color: #b26a00;
@@ -659,6 +690,26 @@ input:focus-visible {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+@keyframes status-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  80% {
+    transform: scale(1.68);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.68);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pstatus.running::before,
+  .pstatus.running::after {
+    animation: none;
   }
 }
 
@@ -1101,18 +1152,109 @@ input:focus-visible {
   }
 }
 
-/* ---------- Toast（HeroUI 顶部居中） ---------- */
-.toast__close-button,
-.toast__indicator {
-  display: none;
+/* ---------- shadcn/ui Dialog ---------- */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(10, 10, 12, 0.16);
+  backdrop-filter: blur(2px);
+  animation: fade-in 140ms ease;
 }
-.toast__content {
-  grid-column: 1 / -1;
+.dialog-content {
+  position: fixed;
+  z-index: 91;
+  left: 50%;
+  top: 50%;
+  width: min(420px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 22px;
+  border-radius: 14px;
+  border: 0.5px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+  animation: dialog-in 160ms ease;
+}
+.dialog-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dialog-desc {
+  margin: 0;
+}
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.dialog-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
 }
-.toast__title,
-.toast__description {
-  text-align: center;
+.dialog-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* ---------- shadcn/ui Tooltip ---------- */
+.tip {
+  z-index: 200;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 0.5px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.3;
+  user-select: none;
+  animation: fade-in 120ms ease;
+}
+
+/* ---------- Sonner Toast ---------- */
+.app-toast {
+  font-family: var(--font) !important;
+  padding: 10px 12px !important;
+  border-radius: 10px !important;
+  border: 0.5px solid var(--border) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  box-shadow: var(--shadow-lift) !important;
+  font-size: 12.5px !important;
+}
+.app-toast [data-icon] {
+  color: var(--accent);
+}
+.app-toast[data-type="success"] [data-icon] {
+  color: var(--green);
+}
+.app-toast[data-type="error"] [data-icon] {
+  color: var(--red);
 }
 
 @media (max-width: 1020px) {

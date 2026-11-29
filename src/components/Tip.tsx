@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { Tooltip } from "@heroui/react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 interface Props {
   label: string;
@@ -9,9 +9,9 @@ interface Props {
 
 export default function Tip({ label, placement = "top", children }: Props) {
   return (
-    <Tooltip delay={150}>
-      <Tooltip.Trigger>{children}</Tooltip.Trigger>
-      <Tooltip.Content placement={placement}>{label}</Tooltip.Content>
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side={placement}>{label}</TooltipContent>
     </Tooltip>
   );
 }

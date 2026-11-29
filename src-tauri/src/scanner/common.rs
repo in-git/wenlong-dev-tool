@@ -28,6 +28,7 @@ pub fn make_project(
     Project {
         id,
         name: name.into(),
+        alias: None,
         path,
         kind: kind.to_string(),
         framework: framework.map(|value| value.to_string()),

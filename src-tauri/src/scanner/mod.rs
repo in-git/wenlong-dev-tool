@@ -27,6 +27,8 @@ pub struct ScriptItem {
 pub struct Project {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub alias: Option<String>,
     pub path: String,
     pub kind: String,
     pub framework: Option<String>,
@@ -50,6 +52,25 @@ pub struct ScanResult {
 const MAX_DEPTH: usize = 4;
 const MAX_DIRS: usize = 6000;
 const MAX_PROJECTS: usize = 60;
+
+/// 已识别为项目后仍允许继续下探的子目录名，用于发现「后端里带前端」这类嵌套项目
+const NESTED_DIRS: &[&str] = &[
+    "frontend",
+    "front-end",
+    "front",
+    "web",
+    "webapp",
+    "web-app",
+    "client",
+    "ui",
+    "admin",
+    "apps",
+    "packages",
+    "services",
+    "server",
+    "backend",
+    "back-end",
+];
 
 const SKIP_DIRS: &[&str] = &[
     "node_modules",
@@ -83,6 +104,7 @@ pub fn scan(root: &Path) -> ScanResult {
                 if let Some(project) = detect(parent) {
                     result.projects.push(project);
                     result.scanned_dirs = 1;
+                    walk_children(parent, 0, &mut result, true);
                     return result;
                 }
                 parent.to_path_buf()
@@ -109,9 +131,15 @@ fn walk(dir: &Path, depth: usize, result: &mut ScanResult) {
 
     if let Some(project) = detect(dir) {
         result.projects.push(project);
+        // 命中项目后不再全量下探，只进入常见的子项目目录，避免把依赖或示例目录当成项目
+        walk_children(dir, depth, result, true);
         return;
     }
 
+    walk_children(dir, depth, result, false);
+}
+
+fn walk_children(dir: &Path, depth: usize, result: &mut ScanResult, nested_only: bool) {
     if depth >= MAX_DEPTH {
         return;
     }
@@ -133,6 +161,9 @@ fn walk(dir: &Path, depth: usize, result: &mut ScanResult) {
         if SKIP_DIRS.iter().any(|skip| skip.eq_ignore_ascii_case(&name)) {
             continue;
         }
+        if nested_only && !is_nested_dir(&name) {
+            continue;
+        }
         children.push(path);
     }
     children.sort();
@@ -144,6 +175,12 @@ fn walk(dir: &Path, depth: usize, result: &mut ScanResult) {
         }
         walk(&child, depth + 1, result);
     }
+}
+
+fn is_nested_dir(name: &str) -> bool {
+    NESTED_DIRS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(name))
 }
 
 fn detect(dir: &Path) -> Option<Project> {

@@ -1,13 +1,19 @@
 use crate::scanner::Project;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
+/// 单个日志文件超过该大小时，下次启动会重建，避免无限增长
+const LOG_LIMIT: u64 = 2 * 1024 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProcEntry {
     pub pid: u32,
     pub command: String,
@@ -18,6 +24,18 @@ pub struct AppState {
     pub projects: Mutex<Vec<Project>>,
     pub running: Mutex<HashMap<String, ProcEntry>>,
     pub store: Mutex<PathBuf>,
+    pub running_store: PathBuf,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogChunk {
+    pub out: String,
+    pub out_offset: u64,
+    pub err: String,
+    pub err_offset: u64,
+    pub port: Option<u16>,
+    pub truncated: bool,
 }
 
 pub fn now_ms() -> u64 {
@@ -27,14 +45,59 @@ pub fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
+pub fn logs_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("logs"))
+        .unwrap_or_else(|_| PathBuf::from("logs"))
+}
+
+fn safe_id(id: &str) -> String {
+    id.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn log_path(dir: &Path, id: &str, stream: &str) -> PathBuf {
+    dir.join(format!("{}.{stream}.log", safe_id(id)))
+}
+
+fn open_append(path: &Path) -> Result<fs::File, String> {
+    if fs::metadata(path).map(|meta| meta.len()).unwrap_or(0) > LOG_LIMIT {
+        let _ = fs::remove_file(path);
+    }
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("无法打开日志文件：{error}"))
+}
+
+fn prepare_logs(app: &AppHandle, id: &str) -> Result<(fs::File, fs::File), String> {
+    let dir = logs_dir(app);
+    fs::create_dir_all(&dir).map_err(|error| format!("无法创建日志目录：{error}"))?;
+    let out = open_append(&log_path(&dir, id, "out"))?;
+    let err = open_append(&log_path(&dir, id, "err"))?;
+    Ok((out, err))
+}
+
+/// 启动项目进程，stdout/stderr 直接写入日志文件，不再通过管道连回 UI 进程
 pub fn spawn(app: &AppHandle, project: &Project) -> Result<u32, String> {
+    let (out, err) = prepare_logs(app, &project.id)?;
+
     let mut command = Command::new("cmd");
     command
         .arg("/C")
         .current_dir(&project.path)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err));
 
     #[cfg(windows)]
     {
@@ -51,30 +114,40 @@ pub fn spawn(app: &AppHandle, project: &Project) -> Result<u32, String> {
         .map_err(|error| format!("无法启动进程：{error}"))?;
     let pid = child.id();
 
-    if let Some(stdout) = child.stdout.take() {
-        read_stream(app.clone(), project.id.clone(), "stdout", stdout);
-    }
-    if let Some(stderr) = child.stderr.take() {
-        read_stream(app.clone(), project.id.clone(), "stderr", stderr);
-    }
-
     let handle = app.clone();
     let project_id = project.id.clone();
     std::thread::spawn(move || {
         let status = child.wait();
         let exit_code = status.ok().and_then(|value| value.code());
 
+        // 进程可能在运行记录写入前就退出，短暂等待记录落位，避免漏报“启动失败”
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1000);
         let mut removed = false;
-        if let Some(state) = handle.try_state::<AppState>() {
-            if let Ok(mut running) = state.running.lock() {
-                if running.get(&project_id).map(|entry| entry.pid) == Some(pid) {
-                    running.remove(&project_id);
-                    removed = true;
+        let mut settled = false;
+        while !settled {
+            if let Some(state) = handle.try_state::<AppState>() {
+                if let Ok(mut running) = state.running.lock() {
+                    match running.get(&project_id) {
+                        Some(entry) if entry.pid == pid => {
+                            running.remove(&project_id);
+                            removed = true;
+                            settled = true;
+                        }
+                        Some(_) => settled = true,
+                        None => {}
+                    }
                 }
+            }
+            if !settled {
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
 
         if removed {
+            persist_running_handle(&handle);
             let _ = handle.emit(
                 "project-status",
                 serde_json::json!({
@@ -90,66 +163,20 @@ pub fn spawn(app: &AppHandle, project: &Project) -> Result<u32, String> {
     Ok(pid)
 }
 
-fn read_stream<R: Read + Send + 'static>(
-    app: AppHandle,
-    project_id: String,
-    stream: &'static str,
-    reader: R,
-) {
-    std::thread::spawn(move || {
-        let mut buffer = BufReader::new(reader);
-        let mut raw: Vec<u8> = Vec::new();
-        let mut reported_port: Option<u16> = None;
-        loop {
-            raw.clear();
-            match buffer.read_until(b'\n', &mut raw) {
-                Ok(0) => break,
-                Ok(_) => {
-                    let text = decode(&raw);
-                    let line = strip_ansi(text.trim_end_matches(['\r', '\n']));
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-
-                    if let Some(port) = crate::ports::from_line(&line) {
-                        if reported_port != Some(port) {
-                            reported_port = Some(port);
-                            sync_port(&app, &project_id, port);
-                            let _ = app.emit(
-                                "project-port",
-                                serde_json::json!({ "id": project_id, "port": port }),
-                            );
-                        }
-                    }
-
-                    let _ = app.emit(
-                        "project-log",
-                        serde_json::json!({
-                            "id": project_id,
-                            "stream": stream,
-                            "line": line,
-                            "ts": now_ms()
-                        }),
-                    );
-                }
-                Err(_) => break,
-            }
-        }
-    });
-}
-
 pub fn install_deps(
     app: &AppHandle,
     project_id: &str,
     command: &str,
     dir: &str,
-) -> Result<std::process::Child, String> {
+) -> Result<Child, String> {
+    let (out, err) = prepare_logs(app, project_id)?;
+
     let mut cmd = Command::new("cmd");
     cmd.arg("/C")
         .current_dir(dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err));
 
     #[cfg(windows)]
     {
@@ -160,21 +187,11 @@ pub fn install_deps(
     #[cfg(not(windows))]
     cmd.arg(command);
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|error| format!("无法启动依赖安装：{error}"))?;
-
-    if let Some(stdout) = child.stdout.take() {
-        read_stream(app.clone(), project_id.to_string(), "stdout", stdout);
-    }
-    if let Some(stderr) = child.stderr.take() {
-        read_stream(app.clone(), project_id.to_string(), "stderr", stderr);
-    }
-
-    Ok(child)
+    cmd.spawn()
+        .map_err(|error| format!("无法启动依赖安装：{error}"))
 }
 
-pub fn wait_install(child: &mut std::process::Child) -> Result<(), String> {
+pub fn wait_install(child: &mut Child) -> Result<(), String> {
     let status = child
         .wait()
         .map_err(|error| format!("依赖安装等待失败：{error}"))?;
@@ -188,7 +205,86 @@ pub fn wait_install(child: &mut std::process::Child) -> Result<(), String> {
     }
 }
 
-fn sync_port(app: &AppHandle, project_id: &str, port: u16) {
+/// 向日志文件追加一行（用于安装提示等由后端产生的输出）
+pub fn append_log(app: &AppHandle, project_id: &str, stream: &str, line: &str) {
+    let dir = logs_dir(app);
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path(&dir, project_id, stream))
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// 从指定偏移读取新增日志，只返回完整行，避免半行导致重复
+fn read_chunk(path: &Path, offset: u64) -> (String, u64, bool) {
+    let Ok(mut file) = fs::File::open(path) else {
+        return (String::new(), offset, false);
+    };
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let mut start = offset;
+    let mut truncated = false;
+    if start > len {
+        start = 0;
+        truncated = true;
+    }
+    if start >= len {
+        return (String::new(), start, truncated);
+    }
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return (String::new(), start, truncated);
+    }
+    let mut buffer = Vec::new();
+    if file.take(len - start).read_to_end(&mut buffer).is_err() {
+        return (String::new(), start, truncated);
+    }
+    let Some(last) = buffer.iter().rposition(|byte| *byte == b'\n') else {
+        return (String::new(), start, truncated);
+    };
+    let consumed = last + 1;
+    let text = decode(&buffer[..consumed]).replace("\r\n", "\n");
+    (
+        strip_ansi(&text),
+        start + consumed as u64,
+        truncated,
+    )
+}
+
+pub fn read_logs(app: &AppHandle, id: &str, out_offset: u64, err_offset: u64) -> LogChunk {
+    let dir = logs_dir(app);
+    let (out, out_offset, out_truncated) = read_chunk(&log_path(&dir, id, "out"), out_offset);
+    let (err, err_offset, err_truncated) = read_chunk(&log_path(&dir, id, "err"), err_offset);
+
+    let mut port = None;
+    for line in out.lines().chain(err.lines()) {
+        if let Some(value) = crate::ports::from_line(line) {
+            port = Some(value);
+            break;
+        }
+    }
+
+    LogChunk {
+        out,
+        out_offset,
+        err,
+        err_offset,
+        port,
+        truncated: out_truncated || err_truncated,
+    }
+}
+
+pub fn remove_logs(app: &AppHandle, id: &str) {
+    let dir = logs_dir(app);
+    let _ = fs::remove_file(log_path(&dir, id, "out"));
+    let _ = fs::remove_file(log_path(&dir, id, "err"));
+}
+
+pub fn sync_port(app: &AppHandle, project_id: &str, port: u16) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -278,6 +374,163 @@ pub fn kill_tree(pid: u32) {
     #[cfg(not(windows))]
     {
         let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+    }
+}
+
+/// 一次性取出全部存活 PID，避免接管时反复调用 tasklist 拖慢启动
+#[cfg(windows)]
+fn tasklist_pids() -> Option<std::collections::HashSet<u32>> {
+    use std::os::windows::process::CommandExt;
+    let output = Command::new("tasklist")
+        .args(["/NH", "/FO", "CSV"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut pids = std::collections::HashSet::new();
+    for line in text.lines() {
+        let mut fields = line.split("\",\"");
+        fields.next();
+        if let Some(pid) = fields.next().and_then(|value| value.parse::<u32>().ok()) {
+            pids.insert(pid);
+        }
+    }
+    Some(pids)
+}
+
+/// 判断 PID 是否仍存活，用于软件重启后接管上次启动的进程
+fn is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let output = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .output();
+        match output {
+            Ok(result) => String::from_utf8_lossy(&result.stdout).contains(&format!("\"{pid}\"")),
+            // 无法确认时保守保留，交由人工停止
+            Err(_) => true,
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(true)
+    }
+}
+
+pub fn load_running(path: &Path) -> HashMap<String, ProcEntry> {
+    let stored: HashMap<String, ProcEntry> = fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+
+    #[cfg(windows)]
+    {
+        if let Some(alive) = tasklist_pids() {
+            return stored
+                .into_iter()
+                .filter(|(_, entry)| alive.contains(&entry.pid))
+                .collect();
+        }
+    }
+
+    stored
+        .into_iter()
+        .filter(|(_, entry)| is_alive(entry.pid))
+        .collect()
+}
+
+pub fn save_running(path: &Path, running: &HashMap<String, ProcEntry>) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(running) {
+        let _ = fs::write(path, text);
+    }
+}
+
+pub fn persist_running(state: &AppState) {
+    let snapshot = state
+        .running
+        .lock()
+        .map(|running| running.clone())
+        .unwrap_or_default();
+    save_running(&state.running_store, &snapshot);
+}
+
+pub fn persist_running_handle(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        persist_running(&state);
+    }
+}
+
+/// 软件重启后接管的进程没有 wait 句柄，这里轮询其存活状态并同步 UI
+pub fn watch_adopted(app: AppHandle, project_id: String, pid: u32) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if is_alive(pid) {
+            continue;
+        }
+        let mut removed = false;
+        if let Some(state) = app.try_state::<AppState>() {
+            if let Ok(mut running) = state.running.lock() {
+                if running.get(&project_id).map(|entry| entry.pid) == Some(pid) {
+                    running.remove(&project_id);
+                    removed = true;
+                }
+            }
+        }
+        if removed {
+            persist_running_handle(&app);
+            let _ = app.emit(
+                "project-status",
+                serde_json::json!({
+                    "id": project_id,
+                    "status": "stopped",
+                    "pid": pid,
+                    "exitCode": null
+                }),
+            );
+        }
+        break;
+    });
+}
+
+/// 清理已经结束的进程留下的日志，运行中的日志保留以便接管时继续展示
+pub fn cleanup_logs(dir: &Path, alive: &HashMap<String, ProcEntry>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let keep: Vec<String> = alive.keys().map(|id| safe_id(id)).collect();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if keep
+            .iter()
+            .any(|id| name == format!("{id}.out.log") || name == format!("{id}.err.log"))
+        {
+            continue;
+        }
+        let _ = fs::remove_file(entry.path());
     }
 }
 

@@ -124,18 +124,17 @@ fn rescan_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
                 .collect()
         })
         .unwrap_or_default();
-
-    let pids: Vec<u32> = inner
-        .running
+    let aliases: std::collections::HashMap<String, Option<String>> = inner
+        .projects
         .lock()
-        .map(|running| running.values().map(|entry| entry.pid).collect())
+        .map(|projects| {
+            projects
+                .iter()
+                .map(|project| (project.path.to_lowercase(), project.alias.clone()))
+                .collect()
+        })
         .unwrap_or_default();
-    for pid in pids {
-        process::kill_tree(pid);
-    }
-    if let Ok(mut running) = inner.running.lock() {
-        running.clear();
-    }
+
     if let Ok(mut projects) = inner.projects.lock() {
         projects.clear();
     }
@@ -156,12 +155,23 @@ fn rescan_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
                 .get(&project.path.to_lowercase())
                 .copied()
                 .unwrap_or(0);
+            project.alias = aliases
+                .get(&project.path.to_lowercase())
+                .cloned()
+                .flatten();
             if let Ok(mut projects) = inner.projects.lock() {
                 projects.push(project);
             }
         }
     }
 
+    // 重新扫描不会停止正在运行的进程，仅清理已不存在项目的记录
+    if let (Ok(mut running), Ok(projects)) = (inner.running.lock(), inner.projects.lock()) {
+        let ids: std::collections::HashSet<String> =
+            projects.iter().map(|project| project.id.clone()).collect();
+        running.retain(|id, _| ids.contains(id));
+    }
+    process::persist_running(inner);
     persist(inner);
     Ok(inner
         .projects
@@ -196,6 +206,21 @@ fn list_running(state: State<'_, AppState>) -> Vec<RunningInfo> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// 增量读取项目日志，返回新增内容、新偏移与解析到的端口
+#[tauri::command]
+fn read_project_log(
+    app: AppHandle,
+    id: String,
+    out_offset: u64,
+    err_offset: u64,
+) -> process::LogChunk {
+    let chunk = process::read_logs(&app, &id, out_offset, err_offset);
+    if let Some(port) = chunk.port {
+        process::sync_port(&app, &id, port);
+    }
+    chunk
 }
 
 fn start_inner(
@@ -238,15 +263,7 @@ fn start_inner(
 
         let mut outcome = run_install(app, state, id, &format!("{pm} install"), &project.path);
         if outcome.is_err() && pm == "npm" {
-            let _ = app.emit(
-                "project-log",
-                serde_json::json!({
-                    "id": id,
-                    "stream": "stderr",
-                    "line": "依赖安装失败，使用 --legacy-peer-deps 重试…",
-                    "ts": process::now_ms(),
-                }),
-            );
+            process::append_log(app, id, "err", "依赖安装失败，使用 --legacy-peer-deps 重试…");
             outcome = run_install(
                 app,
                 state,
@@ -266,15 +283,34 @@ fn start_inner(
             ));
         }
 
+        process::append_log(app, id, "out", "依赖安装完成，正在启动…");
+    }
+
+    if project.kind == "php"
+        && Path::new(&project.path).join("composer.json").is_file()
+        && !Path::new(&project.path).join("vendor").is_dir()
+    {
         let _ = app.emit(
-            "project-log",
-            serde_json::json!({
-                "id": id,
-                "stream": "stdout",
-                "line": "依赖安装完成，正在启动…",
-                "ts": process::now_ms(),
-            }),
+            "project-status",
+            serde_json::json!({ "id": id, "status": "installing" }),
         );
+
+        match run_install(
+            app,
+            state,
+            id,
+            "composer install --no-interaction --prefer-dist",
+            &project.path,
+        ) {
+            Ok(()) => process::append_log(app, id, "out", "依赖安装完成，正在启动…"),
+            Err(error) if error == "启动已取消" => return Err(error),
+            Err(error) => process::append_log(
+                app,
+                id,
+                "err",
+                &format!("composer install 未完成，继续尝试启动：{error}"),
+            ),
+        }
     }
 
     let mut spawn_target = project.clone();
@@ -291,6 +327,7 @@ fn start_inner(
             },
         );
     }
+    process::persist_running(state);
     if let Ok(mut projects) = state.projects.lock() {
         if let Some(project) = projects.iter_mut().find(|project| project.id == id) {
             project.run_count += 1;
@@ -324,6 +361,7 @@ fn run_install(
             },
         );
     }
+    process::persist_running(state);
 
     let outcome = process::wait_install(&mut child);
     let cancelled = state
@@ -336,6 +374,7 @@ fn run_install(
             running.remove(id);
         }
     }
+    process::persist_running(state);
 
     if cancelled {
         return Err("启动已取消".to_string());
@@ -416,6 +455,7 @@ fn restart_project(
     if let Ok(mut running) = inner.running.lock() {
         running.remove(&id);
     }
+    process::persist_running(inner);
 
     start_inner(&app, inner, &id, command)
 }
@@ -428,6 +468,8 @@ fn remove_project(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
     if let Ok(mut running) = inner.running.lock() {
         running.remove(&id);
     }
+    process::persist_running(inner);
+    process::remove_logs(&app, &id);
 
     if let Ok(mut projects) = inner.projects.lock() {
         projects.retain(|project| project.id != id);
@@ -449,6 +491,27 @@ fn update_project_command(
             .find(|project| project.id == id)
             .ok_or_else(|| "项目不存在".to_string())?;
         project.start_command = command;
+    }
+    persist(state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+fn update_project_alias(
+    state: State<'_, AppState>,
+    id: String,
+    alias: Option<String>,
+) -> Result<(), String> {
+    let cleaned = alias
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    {
+        let mut projects = state.projects.lock().map_err(|_| "状态锁定失败")?;
+        let project = projects
+            .iter_mut()
+            .find(|project| project.id == id)
+            .ok_or_else(|| "项目不存在".to_string())?;
+        project.alias = cleaned;
     }
     persist(state.inner());
     Ok(())
@@ -526,11 +589,28 @@ pub fn run() {
             let store = config_dir.join("projects.json");
             let projects = process::load_projects(&store);
 
+            let logs = config_dir.join("logs");
+            std::fs::create_dir_all(&logs)?;
+            let running_store = config_dir.join("running.json");
+            // 接管上次退出后仍在运行的进程
+            let running = process::load_running(&running_store);
+            process::save_running(&running_store, &running);
+            process::cleanup_logs(&logs, &running);
+            let adopted: Vec<(String, u32)> = running
+                .iter()
+                .map(|(id, entry)| (id.clone(), entry.pid))
+                .collect();
+
             app.manage(AppState {
                 projects: Mutex::new(projects),
-                running: Mutex::new(std::collections::HashMap::new()),
+                running: Mutex::new(running),
                 store: Mutex::new(store),
+                running_store,
             });
+
+            for (id, pid) in adopted {
+                process::watch_adopted(app.handle().clone(), id, pid);
+            }
 
             let show = MenuItem::with_id(app, "show", "显示主界面", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出程序", true, None::<&str>)?;
@@ -564,29 +644,18 @@ pub fn run() {
             rescan_projects,
             list_projects,
             list_running,
+            read_project_log,
             start_project,
             stop_project,
             restart_project,
             remove_project,
             update_project_command,
+            update_project_alias,
             open_in_explorer,
             hide_main_window,
             quit_app
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                if let Some(state) = app.try_state::<AppState>() {
-                    let pids: Vec<u32> = state
-                        .running
-                        .lock()
-                        .map(|running| running.values().map(|entry| entry.pid).collect())
-                        .unwrap_or_default();
-                    for pid in pids {
-                        process::kill_tree(pid);
-                    }
-                }
-            }
-        });
+        // 退出时不再结束项目进程，运行中的程序脱离 UI 继续在后台运行
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }

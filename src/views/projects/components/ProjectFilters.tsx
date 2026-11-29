@@ -14,7 +14,7 @@ const ITEMS: { key: Filter; label: string; icon: typeof Boxes }[] = [
   { key: "stopped", label: "已停止", icon: CircleStop },
 ];
 
-export default function Sidebar({ filter, onChange, counts }: Props) {
+export default function ProjectFilters({ filter, onChange, counts }: Props) {
   return (
     <aside className="sidebar">
       <div className="side-header">

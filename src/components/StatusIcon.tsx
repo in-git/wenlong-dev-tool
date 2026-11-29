@@ -1,4 +1,4 @@
-import { Loader2, Pause, Play, Square, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Circle, Loader2, Pause, Square, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { RunStatus } from "../types";
 import Tip from "./Tip";
 
@@ -13,12 +13,13 @@ interface Meta {
   tone: "running" | "pending" | "stopped" | "error";
   icon: LucideIcon;
   spin?: boolean;
+  dot?: boolean;
 }
 
 const STATUS_META: Record<RunStatus, Meta> = {
   starting: { label: "启动中", tone: "pending", icon: Loader2, spin: true },
   installing: { label: "安装依赖中", tone: "pending", icon: Loader2, spin: true },
-  running: { label: "运行中", tone: "running", icon: Play },
+  running: { label: "运行中", tone: "running", icon: Circle, dot: true },
   stopping: { label: "暂停中", tone: "pending", icon: Pause },
   stopped: { label: "已停止", tone: "stopped", icon: Square },
   error: { label: "启动失败", tone: "error", icon: TriangleAlert },
@@ -35,10 +36,10 @@ export default function StatusIcon({ status, exitCode, placement = "top" }: Prop
     <Tip label={label} placement={placement}>
       <span className={`pstatus ${meta.tone}`} aria-label={label}>
         <Icon
-          size={11}
+          size={meta.dot ? 8 : 11}
           className={meta.spin ? "spin" : undefined}
-          fill={meta.tone === "running" ? "currentColor" : "none"}
-          strokeWidth={2.2}
+          fill={meta.dot ? "currentColor" : "none"}
+          strokeWidth={meta.dot ? 0 : 2.2}
         />
       </span>
     </Tip>

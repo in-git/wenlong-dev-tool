@@ -19,6 +19,7 @@ export interface ProjectScript {
 export interface Project {
   id: string;
   name: string;
+  alias: string | null;
   path: string;
   kind: ProjectKind;
   framework: string | null;
@@ -54,16 +55,13 @@ export interface StatusEvent {
   exitCode?: number | null;
 }
 
-export interface LogEvent {
-  id: string;
-  stream: "stdout" | "stderr";
-  line: string;
-  ts: number;
-}
-
-export interface PortEvent {
-  id: string;
-  port: number;
+export interface LogChunk {
+  out: string;
+  outOffset: number;
+  err: string;
+  errOffset: number;
+  port: number | null;
+  truncated: boolean;
 }
 
 export interface LogLine {

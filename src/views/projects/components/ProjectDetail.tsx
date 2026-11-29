@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, ExternalLink, Play, X } from "lucide-react";
-import { formatTime, kindMeta } from "../kinds";
-import type { LogLine, Project, RunState } from "../types";
-import Tip from "./Tip";
-import StatusIcon from "./StatusIcon";
+import { formatTime, kindMeta, projectLabel } from "../../../kinds";
+import type { LogLine, Project, RunState } from "../../../types";
+import Tip from "../../../components/Tip";
+import StatusIcon from "../../../components/StatusIcon";
 
 interface Props {
   project: Project;
@@ -11,6 +11,7 @@ interface Props {
   logs: LogLine[];
   onClose: () => void;
   onStart: () => void;
+  onSaveAlias: (alias: string | null) => Promise<void>;
   onRunScript: (command: string) => void;
   onOpenLink: () => void;
   onRunCommand: (command: string) => Promise<void>;
@@ -26,6 +27,7 @@ export default function ProjectDetail({
   logs,
   onClose,
   onStart,
+  onSaveAlias,
   onRunScript,
   onOpenLink,
   onRunCommand,
@@ -39,6 +41,8 @@ export default function ProjectDetail({
   const active = status === "running" || status === "starting";
 
   const [command, setCommand] = useState(project.startCommand);
+  const [aliasValue, setAliasValue] = useState(project.alias ?? "");
+  const [aliasSaving, setAliasSaving] = useState(false);
   const [script, setScript] = useState("");
   const [pending, setPending] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -47,6 +51,21 @@ export default function ProjectDetail({
   useEffect(() => {
     setCommand(project.startCommand);
   }, [project.id, project.startCommand]);
+
+  useEffect(() => {
+    setAliasValue(project.alias ?? "");
+  }, [project.id, project.alias]);
+
+  const submitAlias = async () => {
+    const next = aliasValue.trim();
+    if (next === (project.alias ?? "")) return;
+    setAliasSaving(true);
+    try {
+      await onSaveAlias(next || null);
+    } finally {
+      setAliasSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (autoScroll && termRef.current) {
@@ -72,7 +91,7 @@ export default function ProjectDetail({
           {meta.mark}
         </div>
         <div className="drawer-title">
-          <h2 title={project.name}>{project.name}</h2>
+          <h2 title={project.name}>{projectLabel(project)}</h2>
           <StatusIcon status={status} exitCode={run?.exitCode} placement="bottom" />
         </div>
         <div className="drawer-actions">
@@ -98,6 +117,12 @@ export default function ProjectDetail({
 
       <div className="drawer-scroll">
         <div className="info-grid">
+          {project.alias ? (
+            <div>
+              <label>原名称</label>
+              <span title={project.name}>{project.name}</span>
+            </div>
+          ) : null}
           <div>
             <label>类型</label>
             <span>{meta.label}</span>
@@ -133,6 +158,39 @@ export default function ProjectDetail({
               <span className="desc-text">{project.description}</span>
             </div>
           ) : null}
+        </div>
+
+        <div className="section-title row">
+          <span>项目别名</span>
+          {project.alias ? (
+            <button
+              className="link"
+              onClick={() => {
+                setAliasValue("");
+                void onSaveAlias(null);
+              }}
+            >
+              清除
+            </button>
+          ) : null}
+        </div>
+        <div className="command-row">
+          <input
+            className="input"
+            value={aliasValue}
+            placeholder="留空则显示原项目名"
+            onChange={(event) => setAliasValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void submitAlias();
+            }}
+          />
+          <button
+            className="btn btn-primary"
+            disabled={aliasSaving || aliasValue.trim() === (project.alias ?? "")}
+            onClick={() => void submitAlias()}
+          >
+            保存
+          </button>
         </div>
 
         <div className="section-title">启动命令</div>

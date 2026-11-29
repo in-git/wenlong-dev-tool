@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AddOutcome, Project, RunningInfo } from "./types";
+import type { AddOutcome, LogChunk, Project, RunningInfo } from "./types";
 
 export const scanAndAdd = (path: string) =>
   invoke<AddOutcome>("scan_and_add", { path });
@@ -22,7 +22,13 @@ export const restartProject = (id: string, command?: string) =>
 export const updateProjectCommand = (id: string, command: string) =>
   invoke<void>("update_project_command", { id, command });
 
+export const updateProjectAlias = (id: string, alias: string | null) =>
+  invoke<void>("update_project_alias", { id, alias });
+
 export const listRunning = () => invoke<RunningInfo[]>("list_running");
+
+export const readProjectLog = (id: string, outOffset: number, errOffset: number) =>
+  invoke<LogChunk>("read_project_log", { id, outOffset, errOffset });
 
 export const openInExplorer = (path: string) =>
   invoke<void>("open_in_explorer", { path });

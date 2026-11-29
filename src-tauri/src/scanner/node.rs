@@ -9,6 +9,10 @@ pub fn detect(dir: &Path) -> Option<Project> {
     if !pkg_path.is_file() {
         return None;
     }
+    // Laravel/Symfony 等项目根目录常带 package.json 用于前端资源，应交给 PHP 识别
+    if is_php_project(dir) {
+        return None;
+    }
     let text = read_text(&pkg_path)?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
 
@@ -54,6 +58,19 @@ pub fn detect(dir: &Path) -> Option<Project> {
         description,
         scripts,
     ))
+}
+
+fn is_php_project(dir: &Path) -> bool {
+    if !dir.join("composer.json").is_file() {
+        return false;
+    }
+    ["artisan", "think", "spark", "yii"]
+        .iter()
+        .any(|name| dir.join(name).is_file())
+        || dir.join("bin").join("console").is_file()
+        || dir.join("bin").join("cake.php").is_file()
+        || dir.join("bin").join("cake").is_file()
+        || dir.join("public").join("index.php").is_file()
 }
 
 pub(crate) fn package_manager(dir: &Path) -> &'static str {

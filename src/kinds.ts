@@ -38,6 +38,12 @@ export const CATEGORY_META: { key: CategoryKey; label: string }[] = [
   { key: "ruby", label: "Ruby" },
 ];
 
+/** 有别名时优先显示别名 */
+export function projectLabel(project: Project): string {
+  const alias = project.alias?.trim();
+  return alias ? alias : project.name;
+}
+
 function isFrontend(project: Project): boolean {
   return project.kind === "node" && FRONTEND_FRAMEWORKS.has(project.framework ?? "");
 }

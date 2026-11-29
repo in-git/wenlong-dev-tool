@@ -1,8 +1,8 @@
 import { Copy, ExternalLink, FolderOpen, Loader2, Play, QrCode, RotateCw, Square, Trash2 } from "lucide-react";
-import { kindMeta, shortPath } from "../kinds";
-import type { Project, RunState } from "../types";
-import Tip from "./Tip";
-import StatusIcon from "./StatusIcon";
+import { kindMeta, projectLabel, shortPath } from "../../../kinds";
+import type { Project, RunState } from "../../../types";
+import Tip from "../../../components/Tip";
+import StatusIcon from "../../../components/StatusIcon";
 
 interface Props {
   project: Project;
@@ -45,7 +45,7 @@ export default function ProjectCard({
 
         <div className="card-head">
           <div className="card-title-row">
-            <h3 title={project.name}>{project.name}</h3>
+            <h3 title={project.name}>{projectLabel(project)}</h3>
             <StatusIcon status={status} exitCode={run?.exitCode} />
           </div>
 
