@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Minus, Moon, Plus, Sun, X } from "lucide-react";
+import { Minus, Moon, Sun, X } from "lucide-react";
 import Tip from "./Tip";
 
 interface Props {
@@ -23,14 +23,11 @@ export default function TitleBar({ dark, onToggleTheme }: Props) {
         文龙开发工具箱
       </div>
       <div className="traffic">
-        <button className="dot close" onClick={() => void win.close()} aria-label="关闭">
-          <X size={8} strokeWidth={3.2} />
-        </button>
         <button className="dot min" onClick={() => void win.minimize()} aria-label="最小化">
           <Minus size={8} strokeWidth={3.2} />
         </button>
-        <button className="dot max" onClick={() => void win.toggleMaximize()} aria-label="最大化">
-          <Plus size={8} strokeWidth={3.2} />
+        <button className="dot close" onClick={() => void win.close()} aria-label="关闭">
+          <X size={8} strokeWidth={3.2} />
         </button>
       </div>
     </header>

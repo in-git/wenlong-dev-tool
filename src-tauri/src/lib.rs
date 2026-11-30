@@ -5,7 +5,10 @@ mod scanner;
 use process::{AppState, ProcEntry};
 use scanner::Project;
 use serde::Serialize;
-use std::path::Path;
+use std::collections::hash_map::DefaultHasher;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
@@ -228,6 +231,7 @@ fn start_inner(
     state: &AppState,
     id: &str,
     command: Option<String>,
+    port_hint: Option<u16>,
 ) -> Result<u32, String> {
     {
         let running = state.running.lock().map_err(|_| "状态锁定失败")?;
@@ -245,7 +249,8 @@ fn start_inner(
         .cloned()
         .ok_or_else(|| "项目不存在".to_string())?;
 
-    let chosen = command
+    let is_custom = command.is_some();
+    let mut chosen = command
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| project.start_command.clone());
@@ -254,69 +259,100 @@ fn start_inner(
         return Err("启动命令为空，请先设置启动命令".to_string());
     }
 
-    if project.kind == "node" && !has_node_modules(&project.path) {
-        let pm = scanner::package_manager(Path::new(&project.path));
+    if let Some(plan) = dependency_plan(app, &project) {
         let _ = app.emit(
             "project-status",
             serde_json::json!({ "id": id, "status": "installing" }),
         );
-
-        let mut outcome = run_install(app, state, id, &format!("{pm} install"), &project.path);
-        if outcome.is_err() && pm == "npm" {
-            process::append_log(app, id, "err", "依赖安装失败，使用 --legacy-peer-deps 重试…");
-            outcome = run_install(
-                app,
-                state,
-                id,
-                &format!("{pm} install --legacy-peer-deps"),
-                &project.path,
-            );
+        let mut outcome: Result<(), String> = Err("依赖安装未执行".to_string());
+        for (index, command) in plan.commands.iter().enumerate() {
+            if index == 0 {
+                process::append_log(app, id, "out", &format!("检查并安装依赖：{command}"));
+            } else {
+                process::append_log(app, id, "err", &format!("上一步失败，改用：{command}"));
+            }
+            match run_install(app, state, id, command, &project.path) {
+                Ok(()) => {
+                    outcome = Ok(());
+                    break;
+                }
+                Err(error) if error == "启动已取消" => return Err(error),
+                Err(error) => outcome = Err(error),
+            }
         }
 
-        if let Err(error) = outcome {
-            let _ = app.emit(
-                "project-status",
-                serde_json::json!({ "id": id, "status": "error" }),
-            );
-            return Err(format!(
-                "{error}。请查看控制台日志，确认是依赖冲突还是目录写入权限不足"
-            ));
-        }
-
-        process::append_log(app, id, "out", "依赖安装完成，正在启动…");
-    }
-
-    if project.kind == "php"
-        && Path::new(&project.path).join("composer.json").is_file()
-        && !Path::new(&project.path).join("vendor").is_dir()
-    {
-        let _ = app.emit(
-            "project-status",
-            serde_json::json!({ "id": id, "status": "installing" }),
-        );
-
-        match run_install(
-            app,
-            state,
-            id,
-            "composer install --no-interaction --prefer-dist",
-            &project.path,
-        ) {
-            Ok(()) => process::append_log(app, id, "out", "依赖安装完成，正在启动…"),
+        match outcome {
+            Ok(()) => {
+                plan.commit();
+                process::append_log(app, id, "out", "依赖安装完成，正在启动…");
+            }
             Err(error) if error == "启动已取消" => return Err(error),
+            Err(error) if plan.fatal => {
+                let _ = app.emit(
+                    "project-status",
+                    serde_json::json!({ "id": id, "status": "error" }),
+                );
+                return Err(format!(
+                    "{error}。请查看控制台日志，确认是依赖冲突还是目录写入权限不足"
+                ));
+            }
             Err(error) => process::append_log(
                 app,
                 id,
                 "err",
-                &format!("composer install 未完成，继续尝试启动：{error}"),
+                &format!("{error}，仍在尝试启动；若启动失败请检查依赖"),
             ),
+        }
+    }
+
+    // 启动前检测端口：优先使用脚本自身声明的端口，其次项目端口；被占用时自动换端口并改写命令
+    let desired_port = scanner::script_port(&chosen)
+        .or(port_hint)
+        .or(project.port);
+    let mut port_override: Option<(u16, String)> = None;
+    let mut actual_port = desired_port;
+    if let Some(port) = desired_port {
+        if port_in_use(port) {
+            match find_free_port(port.saturating_add(1)) {
+                Some(free) => match rewrite_start_command(&chosen, port, free, &project.kind) {
+                    Some(rewritten) => {
+                        process::append_log(
+                            app,
+                            id,
+                            "err",
+                            &format!("端口 {port} 已被占用，改用 {free}：{rewritten}"),
+                        );
+                        chosen = rewritten.clone();
+                        port_override = Some((free, rewritten));
+                        actual_port = Some(free);
+                    }
+                    None => {
+                        actual_port = None;
+                        process::append_log(
+                            app,
+                            id,
+                            "err",
+                            &format!("端口 {port} 已被占用，但启动命令中没有可替换的端口参数"),
+                        );
+                    }
+                },
+                None => {
+                    actual_port = None;
+                    process::append_log(
+                        app,
+                        id,
+                        "err",
+                        &format!("端口 {port} 已被占用，且未找到可用端口"),
+                    );
+                }
+            }
         }
     }
 
     let mut spawn_target = project.clone();
     spawn_target.start_command = chosen.clone();
 
-    let pid = process::spawn(app, &spawn_target)?;
+    let pid = process::spawn(app, &spawn_target, actual_port)?;
     if let Ok(mut running) = state.running.lock() {
         running.insert(
             id.to_string(),
@@ -331,6 +367,14 @@ fn start_inner(
     if let Ok(mut projects) = state.projects.lock() {
         if let Some(project) = projects.iter_mut().find(|project| project.id == id) {
             project.run_count += 1;
+            if let Some(port) = actual_port {
+                project.port = Some(port);
+            }
+            if let Some((_, command)) = &port_override {
+                if !is_custom {
+                    project.start_command = command.clone();
+                }
+            }
         }
     }
     persist(state);
@@ -396,14 +440,306 @@ fn has_node_modules(path: &str) -> bool {
     false
 }
 
+/// 依赖安装计划：命令、失败重试命令、失败是否阻断启动、安装成功后写入的标记
+struct DepsPlan {
+    /// 依次尝试的安装命令，前一个失败才试下一个
+    commands: Vec<String>,
+    fatal: bool,
+    marker: Option<(PathBuf, String)>,
+}
+
+impl DepsPlan {
+    fn simple(command: String) -> Self {
+        Self {
+            commands: vec![command],
+            fatal: false,
+            marker: None,
+        }
+    }
+
+    fn commit(&self) {
+        let Some((path, stamp)) = &self.marker else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, stamp);
+    }
+}
+
+/// 按语言判断依赖是否需要处理，返回对应安装命令
+fn dependency_plan(app: &AppHandle, project: &Project) -> Option<DepsPlan> {
+    let dir = Path::new(&project.path);
+    match project.kind.as_str() {
+        "node" => {
+            if has_node_modules(&project.path) || !dir.join("package.json").is_file() {
+                return None;
+            }
+            // 优先 npm，失败再按 pnpm / yarn / bun 依次尝试
+            let mut commands = vec![
+                "npm install".to_string(),
+                "npm install --legacy-peer-deps".to_string(),
+            ];
+            for manager in ["pnpm", "yarn", "bun"] {
+                if scanner::command_available(manager) {
+                    commands.push(format!("{manager} install"));
+                }
+            }
+            Some(DepsPlan {
+                commands,
+                fatal: true,
+                marker: None,
+            })
+        }
+        "php" => {
+            if !dir.join("composer.json").is_file() || dir.join("vendor").is_dir() {
+                return None;
+            }
+            Some(DepsPlan::simple(
+                "composer install --no-interaction --prefer-dist".to_string(),
+            ))
+        }
+        "java" | "kotlin" => {
+            let command = java_install_command(dir)?;
+            let files: &[&str] = if dir.join("pom.xml").is_file() {
+                &["pom.xml"]
+            } else {
+                &[
+                    "build.gradle",
+                    "build.gradle.kts",
+                    "settings.gradle",
+                    "settings.gradle.kts",
+                    "gradle.properties",
+                ]
+            };
+            marker_plan(app, &project.id, dir, files, command)
+        }
+        "python" => {
+            let command = python_install_command(dir)?;
+            marker_plan(
+                app,
+                &project.id,
+                dir,
+                &[
+                    "requirements.txt",
+                    "pyproject.toml",
+                    "Pipfile",
+                    "Pipfile.lock",
+                    "poetry.lock",
+                ],
+                command,
+            )
+        }
+        "go" => {
+            if !dir.join("go.mod").is_file() || dir.join("vendor").is_dir() {
+                return None;
+            }
+            marker_plan(
+                app,
+                &project.id,
+                dir,
+                &["go.mod", "go.sum"],
+                "go mod download".to_string(),
+            )
+        }
+        "rust" => {
+            if !dir.join("Cargo.toml").is_file() {
+                return None;
+            }
+            marker_plan(
+                app,
+                &project.id,
+                dir,
+                &["Cargo.toml", "Cargo.lock"],
+                "cargo fetch".to_string(),
+            )
+        }
+        "dotnet" => {
+            if dir.join("obj").join("project.assets.json").is_file() {
+                None
+            } else {
+                Some(DepsPlan::simple("dotnet restore".to_string()))
+            }
+        }
+        "ruby" => {
+            if !dir.join("Gemfile").is_file() {
+                return None;
+            }
+            // bundle check 通过则不安装；失败时执行 bundle install
+            Some(DepsPlan::simple(
+                "bundle check >nul 2>nul || bundle install".to_string(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn java_install_command(dir: &Path) -> Option<String> {
+    if dir.join("pom.xml").is_file() {
+        let mvn = if dir.join("mvnw.cmd").is_file() || dir.join("mvnw").is_file() {
+            ".\\mvnw"
+        } else {
+            "mvn"
+        };
+        return Some(format!("{mvn} -q -DskipTests dependency:resolve"));
+    }
+    if dir.join("build.gradle").is_file() || dir.join("build.gradle.kts").is_file() {
+        let gradle = if dir.join("gradlew.bat").is_file() || dir.join("gradlew").is_file() {
+            ".\\gradlew"
+        } else {
+            "gradle"
+        };
+        return Some(format!("{gradle} --console=plain classes"));
+    }
+    None
+}
+
+fn python_install_command(dir: &Path) -> Option<String> {
+    if dir.join("Pipfile").is_file() {
+        return Some("pipenv install".to_string());
+    }
+    if dir.join("poetry.lock").is_file() {
+        return Some("poetry install".to_string());
+    }
+    if dir.join("requirements.txt").is_file() {
+        return Some(format!(
+            "{} -m pip install -r requirements.txt",
+            python_command(dir)
+        ));
+    }
+    if dir.join("pyproject.toml").is_file() {
+        return Some(format!("{} -m pip install -e .", python_command(dir)));
+    }
+    None
+}
+
+fn python_command(dir: &Path) -> String {
+    for venv in [".venv", "venv"] {
+        if dir.join(venv).join("Scripts").join("python.exe").is_file() {
+            return format!(".\\{venv}\\Scripts\\python.exe");
+        }
+        if dir.join(venv).join("bin").join("python").is_file() {
+            return format!("./{venv}/bin/python");
+        }
+    }
+    "python".to_string()
+}
+
+/// 依赖清单内容变化才重新安装，避免每次启动重复执行
+fn marker_plan(
+    app: &AppHandle,
+    id: &str,
+    dir: &Path,
+    files: &[&str],
+    command: String,
+) -> Option<DepsPlan> {
+    let stamp = stamp_files(dir, files);
+    if stamp.is_empty() {
+        return None;
+    }
+    let path = deps_marker_path(app, id)?;
+    if fs::read_to_string(&path)
+        .map(|value| value.trim() == stamp)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    Some(DepsPlan {
+        commands: vec![command],
+        fatal: false,
+        marker: Some((path, stamp)),
+    })
+}
+
+fn stamp_files(dir: &Path, files: &[&str]) -> String {
+    let mut hasher = DefaultHasher::new();
+    let mut found = false;
+    for name in files {
+        let Ok(bytes) = fs::read(dir.join(name)) else {
+            continue;
+        };
+        found = true;
+        name.hash(&mut hasher);
+        bytes.hash(&mut hasher);
+    }
+    if found {
+        format!("{:x}", hasher.finish())
+    } else {
+        String::new()
+    }
+}
+
+fn deps_marker_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
+    let dir = app.path().app_config_dir().ok()?.join("deps");
+    Some(dir.join(format!("{id}.hash")))
+}
+
+fn port_in_use(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
+        || std::net::TcpListener::bind(("0.0.0.0", port)).is_err()
+}
+
+fn find_free_port(start: u16) -> Option<u16> {
+    let end = start.saturating_add(200);
+    (start..=end).find(|port| !port_in_use(*port))
+}
+
+/// 替换命令中显式出现的端口
+fn rewrite_port(command: &str, old: u16, new: u16) -> Option<String> {
+    let old_text = old.to_string();
+    let new_text = new.to_string();
+    let mut out = command.to_string();
+    for pattern in ["--port=", "--port ", "-p=", "-p ", "PORT=", "port=", ":"] {
+        out = out.replace(&format!("{pattern}{old_text}"), &format!("{pattern}{new_text}"));
+    }
+    if out != command {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// 命令里没有端口时，按项目类型追加对应的端口参数
+fn rewrite_start_command(command: &str, old: u16, new: u16, kind: &str) -> Option<String> {
+    if let Some(rewritten) = rewrite_port(command, old, new) {
+        return Some(rewritten);
+    }
+    let lower = command.to_lowercase();
+    if lower.contains("spring-boot:run") {
+        return Some(format!(
+            "{command} -Dspring-boot.run.arguments=--server.port={new}"
+        ));
+    }
+    if kind == "node" {
+        let args = if lower.trim_start().starts_with("yarn") {
+            format!("--port {new}")
+        } else {
+            format!("-- --port {new}")
+        };
+        return Some(format!("{command} {args}"));
+    }
+    if lower.contains("uvicorn") || lower.contains("flask run") {
+        return Some(format!("{command} --port {new}"));
+    }
+    if lower.contains("manage.py runserver") {
+        return Some(format!("{command} {new}"));
+    }
+    if lower.contains("dotnet run") {
+        return Some(format!("{command} --urls http://localhost:{new}"));
+    }
+    None
+}
+
 #[tauri::command]
 fn start_project(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     command: Option<String>,
+    port: Option<u16>,
 ) -> Result<u32, String> {
-    start_inner(&app, state.inner(), &id, command)
+    start_inner(&app, state.inner(), &id, command, port)
 }
 
 fn stop_inner(app: &AppHandle, state: &AppState, id: &str) -> Result<(), String> {
@@ -437,6 +773,7 @@ fn restart_project(
     state: State<'_, AppState>,
     id: String,
     command: Option<String>,
+    port: Option<u16>,
 ) -> Result<u32, String> {
     let inner = state.inner();
     stop_inner(&app, inner, &id)?;
@@ -457,7 +794,7 @@ fn restart_project(
     }
     process::persist_running(inner);
 
-    start_inner(&app, inner, &id, command)
+    start_inner(&app, inner, &id, command, port)
 }
 
 #[tauri::command]
@@ -470,6 +807,9 @@ fn remove_project(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
     }
     process::persist_running(inner);
     process::remove_logs(&app, &id);
+    if let Some(marker) = deps_marker_path(&app, &id) {
+        let _ = fs::remove_file(marker);
+    }
 
     if let Ok(mut projects) = inner.projects.lock() {
         projects.retain(|project| project.id != id);
@@ -478,42 +818,60 @@ fn remove_project(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
     Ok(())
 }
 
+/// 快速删除 Node 项目的 node_modules 目录
 #[tauri::command]
-fn update_project_command(
-    state: State<'_, AppState>,
-    id: String,
-    command: String,
-) -> Result<(), String> {
-    {
-        let mut projects = state.projects.lock().map_err(|_| "状态锁定失败")?;
-        let project = projects
-            .iter_mut()
-            .find(|project| project.id == id)
-            .ok_or_else(|| "项目不存在".to_string())?;
-        project.start_command = command;
-    }
-    persist(state.inner());
-    Ok(())
-}
+fn remove_node_modules(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let project = state
+        .projects
+        .lock()
+        .map_err(|_| "状态锁定失败")?
+        .iter()
+        .find(|project| project.id == id)
+        .cloned()
+        .ok_or_else(|| "项目不存在".to_string())?;
 
-#[tauri::command]
-fn update_project_alias(
-    state: State<'_, AppState>,
-    id: String,
-    alias: Option<String>,
-) -> Result<(), String> {
-    let cleaned = alias
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    {
-        let mut projects = state.projects.lock().map_err(|_| "状态锁定失败")?;
-        let project = projects
-            .iter_mut()
-            .find(|project| project.id == id)
-            .ok_or_else(|| "项目不存在".to_string())?;
-        project.alias = cleaned;
+    if project.kind != "node" {
+        return Err("仅支持 Node.js 项目".to_string());
     }
-    persist(state.inner());
+
+    let running = state
+        .running
+        .lock()
+        .map(|running| running.contains_key(&id))
+        .unwrap_or(false);
+    if running {
+        return Err("项目正在运行，请先停止后再删除 node_modules".to_string());
+    }
+
+    let target = Path::new(&project.path).join("node_modules");
+    if !target.is_dir() {
+        return Err("该项目没有 node_modules 目录".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // 用系统 rd 删除目录，比逐个删除文件快很多
+        let mut command = std::process::Command::new("cmd");
+        command
+            .arg("/C")
+            .raw_arg(format!("rd /s /q \"{}\"", target.display()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0800_0000);
+        let status = command
+            .status()
+            .map_err(|error| format!("无法执行删除：{error}"))?;
+        if !status.success() {
+            return Err("node_modules 删除失败，可能有文件正在被占用".to_string());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_dir_all(&target).map_err(|error| format!("删除失败：{error}"))?;
+    }
+
     Ok(())
 }
 
@@ -649,8 +1007,7 @@ pub fn run() {
             stop_project,
             restart_project,
             remove_project,
-            update_project_command,
-            update_project_alias,
+            remove_node_modules,
             open_in_explorer,
             hide_main_window,
             quit_app

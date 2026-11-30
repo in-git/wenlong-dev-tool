@@ -5,14 +5,13 @@ import {
   listProjects,
   listRunning,
   readProjectLog,
+  removeNodeModules,
   removeProject,
   restartProject,
   rescanProjects,
   scanAndAdd,
   startProject,
   stopProject,
-  updateProjectAlias,
-  updateProjectCommand,
 } from "../../../api";
 import type { LogLine, Project, RunState, StatusEvent } from "../../../types";
 
@@ -205,12 +204,12 @@ export function useProjects(notify: Notify) {
   }, [notify]);
 
   const start = useCallback(
-    async (id: string, command?: string) => {
+    async (id: string, command?: string, port?: number | null) => {
       startAt.current[id] = Date.now();
       delete stoppedByUser.current[id];
       setRuns((prev) => ({ ...prev, [id]: { status: "starting", pid: prev[id]?.pid ?? null } }));
       try {
-        const pid = await startProject(id, command);
+        const pid = await startProject(id, command, port);
         setRuns((prev) => ({ ...prev, [id]: { status: "running", pid } }));
         setProjects((prev) =>
           prev.map((item) => (item.id === id ? { ...item, runCount: item.runCount + 1 } : item)),
@@ -239,12 +238,12 @@ export function useProjects(notify: Notify) {
   );
 
   const restart = useCallback(
-    async (id: string, command?: string) => {
+    async (id: string, command?: string, port?: number | null) => {
       startAt.current[id] = Date.now();
       delete stoppedByUser.current[id];
       setRuns((prev) => ({ ...prev, [id]: { status: "starting", pid: prev[id]?.pid ?? null } }));
       try {
-        const pid = await restartProject(id, command);
+        const pid = await restartProject(id, command, port);
         setRuns((prev) => ({ ...prev, [id]: { status: "running", pid } }));
         setProjects((prev) =>
           prev.map((item) => (item.id === id ? { ...item, runCount: item.runCount + 1 } : item)),
@@ -259,11 +258,11 @@ export function useProjects(notify: Notify) {
   );
 
   const runScript = useCallback(
-    async (id: string, command: string) => {
+    async (id: string, command: string, port?: number | null) => {
       if (isActive(runs[id])) {
-        await restart(id, command);
+        await restart(id, command, port);
       } else {
-        await start(id, command);
+        await start(id, command, port);
       }
     },
     [runs, start, restart],
@@ -290,46 +289,6 @@ export function useProjects(notify: Notify) {
     await Promise.all(targets.map((project) => stop(project.id)));
   }, [projects, runs, stop]);
 
-  const saveCommand = useCallback(
-    async (id: string, command: string) => {
-      try {
-        await updateProjectCommand(id, command);
-        setProjects((prev) =>
-          prev.map((item) => (item.id === id ? { ...item, startCommand: command } : item)),
-        );
-        notify("启动命令已更新");
-      } catch (error) {
-        notify(String(error), "error");
-        throw error;
-      }
-    },
-    [notify],
-  );
-
-  const runCommand = useCallback(
-    async (id: string, command: string) => {
-      const value = command.trim();
-      if (!value) return;
-      const target = projects.find((item) => item.id === id);
-      try {
-        if (!target || value !== target.startCommand.trim()) {
-          await saveCommand(id, value);
-        }
-        await runScript(id, value);
-      } catch {
-        // saveCommand 已提示错误
-      }
-    },
-    [projects, saveCommand, runScript],
-  );
-
-  const saveAlias = useCallback(async (id: string, alias: string | null) => {
-    await updateProjectAlias(id, alias);
-    setProjects((prev) =>
-      prev.map((project) => (project.id === id ? { ...project, alias } : project)),
-    );
-  }, []);
-
   const remove = useCallback(async (id: string) => {
     await removeProject(id);
     setProjects((prev) => prev.filter((item) => item.id !== id));
@@ -352,6 +311,10 @@ export function useProjects(notify: Notify) {
     setLogs((prev) => ({ ...prev, [id]: [] }));
   }, []);
 
+  const cleanNodeModules = useCallback(async (id: string) => {
+    await removeNodeModules(id);
+  }, []);
+
   return {
     projects,
     runs,
@@ -365,9 +328,8 @@ export function useProjects(notify: Notify) {
     runScript,
     startAll,
     stopAll,
-    runCommand,
-    saveAlias,
     remove,
     clearLogs,
+    cleanNodeModules,
   };
 }

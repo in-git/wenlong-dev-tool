@@ -11,19 +11,16 @@ export const rescanProjects = () => invoke<Project[]>("rescan_projects");
 export const removeProject = (id: string) =>
   invoke<void>("remove_project", { id });
 
-export const startProject = (id: string, command?: string) =>
-  invoke<number>("start_project", { id, command: command ?? null });
+export const removeNodeModules = (id: string) =>
+  invoke<void>("remove_node_modules", { id });
+
+export const startProject = (id: string, command?: string, port?: number | null) =>
+  invoke<number>("start_project", { id, command: command ?? null, port: port ?? null });
 
 export const stopProject = (id: string) => invoke<void>("stop_project", { id });
 
-export const restartProject = (id: string, command?: string) =>
-  invoke<number>("restart_project", { id, command: command ?? null });
-
-export const updateProjectCommand = (id: string, command: string) =>
-  invoke<void>("update_project_command", { id, command });
-
-export const updateProjectAlias = (id: string, alias: string | null) =>
-  invoke<void>("update_project_alias", { id, alias });
+export const restartProject = (id: string, command?: string, port?: number | null) =>
+  invoke<number>("restart_project", { id, command: command ?? null, port: port ?? null });
 
 export const listRunning = () => invoke<RunningInfo[]>("list_running");
 

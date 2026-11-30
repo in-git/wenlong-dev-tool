@@ -73,16 +73,23 @@ fn is_php_project(dir: &Path) -> bool {
         || dir.join("public").join("index.php").is_file()
 }
 
+/// 包管理器选择：npm 优先，bun 最后；锁文件对应的命令不存在时回退 npm
 pub(crate) fn package_manager(dir: &Path) -> &'static str {
-    if dir.join("pnpm-lock.yaml").is_file() {
-        "pnpm"
-    } else if dir.join("yarn.lock").is_file() {
-        "yarn"
-    } else if dir.join("bun.lockb").is_file() || dir.join("bun.lock").is_file() {
-        "bun"
-    } else {
-        "npm"
+    if dir.join("package-lock.json").is_file() {
+        return "npm";
     }
+    if dir.join("pnpm-lock.yaml").is_file() && super::common::command_available("pnpm") {
+        return "pnpm";
+    }
+    if dir.join("yarn.lock").is_file() && super::common::command_available("yarn") {
+        return "yarn";
+    }
+    if (dir.join("bun.lockb").is_file() || dir.join("bun.lock").is_file())
+        && super::common::command_available("bun")
+    {
+        return "bun";
+    }
+    "npm"
 }
 
 fn main_script(pm: &str, scripts: Option<&serde_json::Value>) -> (String, Option<u16>) {

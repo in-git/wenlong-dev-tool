@@ -8,7 +8,7 @@ mod python;
 mod ruby;
 mod rust;
 
-pub(crate) use node::package_manager;
+pub(crate) use common::{command_available, script_port};
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -53,25 +53,6 @@ const MAX_DEPTH: usize = 4;
 const MAX_DIRS: usize = 6000;
 const MAX_PROJECTS: usize = 60;
 
-/// 已识别为项目后仍允许继续下探的子目录名，用于发现「后端里带前端」这类嵌套项目
-const NESTED_DIRS: &[&str] = &[
-    "frontend",
-    "front-end",
-    "front",
-    "web",
-    "webapp",
-    "web-app",
-    "client",
-    "ui",
-    "admin",
-    "apps",
-    "packages",
-    "services",
-    "server",
-    "backend",
-    "back-end",
-];
-
 const SKIP_DIRS: &[&str] = &[
     "node_modules",
     "target",
@@ -100,15 +81,7 @@ pub fn scan(root: &Path) -> ScanResult {
 
     let start = if root.is_file() {
         match root.parent() {
-            Some(parent) => {
-                if let Some(project) = detect(parent) {
-                    result.projects.push(project);
-                    result.scanned_dirs = 1;
-                    walk_children(parent, 0, &mut result, true);
-                    return result;
-                }
-                parent.to_path_buf()
-            }
+            Some(parent) => parent.to_path_buf(),
             None => {
                 result.truncated = true;
                 return result;
@@ -118,28 +91,32 @@ pub fn scan(root: &Path) -> ScanResult {
         root.to_path_buf()
     };
 
-    walk(&start, 0, &mut result);
+    // 先一次性遍历完整个目录树，收集所有候选目录
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    collect_dirs(&start, 0, &mut dirs, &mut result);
+
+    // 再逐个识别项目，避免命中第一个项目后不再继续下探、漏掉同级的其他项目
+    for dir in dirs {
+        if result.projects.len() >= MAX_PROJECTS {
+            result.truncated = true;
+            break;
+        }
+        if let Some(project) = detect(&dir) {
+            result.projects.push(project);
+        }
+    }
+
     result
 }
 
-fn walk(dir: &Path, depth: usize, result: &mut ScanResult) {
-    if result.scanned_dirs >= MAX_DIRS || result.projects.len() >= MAX_PROJECTS {
+fn collect_dirs(dir: &Path, depth: usize, dirs: &mut Vec<PathBuf>, result: &mut ScanResult) {
+    if result.scanned_dirs >= MAX_DIRS {
         result.truncated = true;
         return;
     }
     result.scanned_dirs += 1;
+    dirs.push(dir.to_path_buf());
 
-    if let Some(project) = detect(dir) {
-        result.projects.push(project);
-        // 命中项目后不再全量下探，只进入常见的子项目目录，避免把依赖或示例目录当成项目
-        walk_children(dir, depth, result, true);
-        return;
-    }
-
-    walk_children(dir, depth, result, false);
-}
-
-fn walk_children(dir: &Path, depth: usize, result: &mut ScanResult, nested_only: bool) {
     if depth >= MAX_DEPTH {
         return;
     }
@@ -161,26 +138,17 @@ fn walk_children(dir: &Path, depth: usize, result: &mut ScanResult, nested_only:
         if SKIP_DIRS.iter().any(|skip| skip.eq_ignore_ascii_case(&name)) {
             continue;
         }
-        if nested_only && !is_nested_dir(&name) {
-            continue;
-        }
         children.push(path);
     }
     children.sort();
 
     for child in children {
-        if result.projects.len() >= MAX_PROJECTS {
+        if result.scanned_dirs >= MAX_DIRS {
             result.truncated = true;
             return;
         }
-        walk(&child, depth + 1, result);
+        collect_dirs(&child, depth + 1, dirs, result);
     }
-}
-
-fn is_nested_dir(name: &str) -> bool {
-    NESTED_DIRS
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(name))
 }
 
 fn detect(dir: &Path) -> Option<Project> {

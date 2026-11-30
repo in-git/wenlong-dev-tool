@@ -38,10 +38,9 @@ export const CATEGORY_META: { key: CategoryKey; label: string }[] = [
   { key: "ruby", label: "Ruby" },
 ];
 
-/** 有别名时优先显示别名 */
+/** 项目显示名（已移除别名功能，统一使用原始项目名） */
 export function projectLabel(project: Project): string {
-  const alias = project.alias?.trim();
-  return alias ? alias : project.name;
+  return project.name;
 }
 
 function isFrontend(project: Project): boolean {

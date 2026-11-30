@@ -88,7 +88,7 @@ fn prepare_logs(app: &AppHandle, id: &str) -> Result<(fs::File, fs::File), Strin
 }
 
 /// 启动项目进程，stdout/stderr 直接写入日志文件，不再通过管道连回 UI 进程
-pub fn spawn(app: &AppHandle, project: &Project) -> Result<u32, String> {
+pub fn spawn(app: &AppHandle, project: &Project, port: Option<u16>) -> Result<u32, String> {
     let (out, err) = prepare_logs(app, &project.id)?;
 
     let mut command = Command::new("cmd");
@@ -98,6 +98,9 @@ pub fn spawn(app: &AppHandle, project: &Project) -> Result<u32, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err));
+    if let Some(port) = port {
+        command.env("PORT", port.to_string());
+    }
 
     #[cfg(windows)]
     {

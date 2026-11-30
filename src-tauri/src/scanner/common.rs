@@ -8,6 +8,17 @@ pub fn read_text(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+/// 命令是否在 PATH 中可用（Windows 用 where 探测，避免直接执行）
+pub fn command_available(name: &str) -> bool {
+    std::process::Command::new("where")
+        .arg(name)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn make_project(
     dir: &Path,

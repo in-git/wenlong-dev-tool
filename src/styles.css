@@ -146,9 +146,6 @@ input:focus-visible {
 .dot.min {
   background: #febc2e;
 }
-.dot.max {
-  background: #28c840;
-}
 .dot svg {
   opacity: 0;
   transition: opacity 100ms ease;
@@ -635,6 +632,186 @@ input:focus-visible {
   flex: 0 0 auto;
 }
 
+/* ---------- Folder tree ---------- */
+.folder-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.folder-card:hover {
+  border-color: var(--border-strong);
+}
+.folder-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+}
+.folder-toggle {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  transition: background 120ms ease, color 120ms ease;
+}
+.folder-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.folder-toggle svg {
+  transition: transform 150ms ease;
+}
+.folder-toggle.open svg {
+  transform: rotate(90deg);
+}
+.folder-badge {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.folder-tint {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.folder-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+}
+.folder-title h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-title:hover h3 {
+  color: var(--accent);
+}
+.folder-path {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-running {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--green);
+  white-space: nowrap;
+}
+.folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+.folder-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 12px 32px;
+}
+.folder-body::before {
+  content: "";
+  position: absolute;
+  left: 21px;
+  top: 0;
+  bottom: 14px;
+  width: 1px;
+  background: var(--border);
+}
+.folder-summary {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.folder-batch {
+  display: flex;
+  gap: 8px;
+}
+.folder-batch .btn {
+  flex: 1;
+}
+.folder-project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.folder-project-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.folder-project-mark {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.28);
+}
+.folder-project-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+}
+.folder-project-info strong {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-project-info span {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.folder-project-info:hover strong {
+  color: var(--accent);
+}
+
 /* ---------- Status ---------- */
 .pstatus {
   display: inline-flex;
@@ -801,10 +978,14 @@ input:focus-visible {
 
 .drawer-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 16px 16px 12px;
-  border-bottom: 1px solid var(--border);
+  margin: 12px 16px 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
 }
 
 .drawer-title {
@@ -838,7 +1019,7 @@ input:focus-visible {
 
 .info-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 10px 14px;
   padding: 12px;
   background: var(--surface);
@@ -919,32 +1100,6 @@ input:focus-visible {
 .check input {
   margin: 0;
   accent-color: var(--accent);
-}
-
-.command-row {
-  display: flex;
-  gap: 8px;
-}
-
-.input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  padding: 0 9px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
-  color: var(--text);
-  font-size: 12px;
-  user-select: text;
-}
-.input::placeholder {
-  color: var(--text-3);
-}
-
-.mono {
-  font-family: var(--mono);
-  font-size: 11.5px;
 }
 
 .script-row {

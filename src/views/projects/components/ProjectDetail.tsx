@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, ExternalLink, Play, X } from "lucide-react";
+import { Copy, ExternalLink, Loader2, Play, Trash2, X } from "lucide-react";
 import { formatTime, kindMeta, projectLabel } from "../../../kinds";
 import type { LogLine, Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
 import StatusIcon from "../../../components/StatusIcon";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from "../../../components/ui/dialog";
 
 interface Props {
   project: Project;
@@ -11,13 +18,12 @@ interface Props {
   logs: LogLine[];
   onClose: () => void;
   onStart: () => void;
-  onSaveAlias: (alias: string | null) => Promise<void>;
-  onRunScript: (command: string) => void;
+  onRunScript: (command: string, port: number | null) => void;
   onOpenLink: () => void;
-  onRunCommand: (command: string) => Promise<void>;
   onReveal: () => void;
   onClearLogs: () => void;
   onCopyLogs: () => void;
+  onCleanModules: () => Promise<void>;
   onRemove: () => void;
 }
 
@@ -27,45 +33,23 @@ export default function ProjectDetail({
   logs,
   onClose,
   onStart,
-  onSaveAlias,
   onRunScript,
   onOpenLink,
-  onRunCommand,
   onReveal,
   onClearLogs,
   onCopyLogs,
+  onCleanModules,
   onRemove,
 }: Props) {
   const meta = kindMeta(project.kind);
   const status = run?.status ?? "stopped";
   const active = status === "running" || status === "starting";
 
-  const [command, setCommand] = useState(project.startCommand);
-  const [aliasValue, setAliasValue] = useState(project.alias ?? "");
-  const [aliasSaving, setAliasSaving] = useState(false);
   const [script, setScript] = useState("");
-  const [pending, setPending] = useState(false);
+  const [cleanOpen, setCleanOpen] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const termRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setCommand(project.startCommand);
-  }, [project.id, project.startCommand]);
-
-  useEffect(() => {
-    setAliasValue(project.alias ?? "");
-  }, [project.id, project.alias]);
-
-  const submitAlias = async () => {
-    const next = aliasValue.trim();
-    if (next === (project.alias ?? "")) return;
-    setAliasSaving(true);
-    try {
-      await onSaveAlias(next || null);
-    } finally {
-      setAliasSaving(false);
-    }
-  };
 
   useEffect(() => {
     if (autoScroll && termRef.current) {
@@ -73,14 +57,15 @@ export default function ProjectDetail({
     }
   }, [logs, autoScroll]);
 
-  const submit = async () => {
-    const value = command.trim();
-    if (!value) return;
-    setPending(true);
+  const confirmClean = async () => {
+    setCleaning(true);
     try {
-      await onRunCommand(value);
+      await onCleanModules();
+      setCleanOpen(false);
+    } catch {
+      // 错误提示由上层统一处理
     } finally {
-      setPending(false);
+      setCleaning(false);
     }
   };
 
@@ -95,6 +80,18 @@ export default function ProjectDetail({
           <StatusIcon status={status} exitCode={run?.exitCode} placement="bottom" />
         </div>
         <div className="drawer-actions">
+          {project.kind === "node" ? (
+            <Tip label={active ? "请先停止项目" : "删除 node_modules"} placement="bottom">
+              <button
+                className="icon-btn danger"
+                disabled={active}
+                onClick={() => setCleanOpen(true)}
+                aria-label="删除 node_modules"
+              >
+                <Trash2 size={14} />
+              </button>
+            </Tip>
+          ) : null}
           {project.kind === "node" && project.port && active ? (
             <Tip label={`打开 http://localhost:${project.port}`} placement="bottom">
               <button className="icon-btn" onClick={onOpenLink}>
@@ -117,12 +114,6 @@ export default function ProjectDetail({
 
       <div className="drawer-scroll">
         <div className="info-grid">
-          {project.alias ? (
-            <div>
-              <label>原名称</label>
-              <span title={project.name}>{project.name}</span>
-            </div>
-          ) : null}
           <div>
             <label>类型</label>
             <span>{meta.label}</span>
@@ -160,60 +151,6 @@ export default function ProjectDetail({
           ) : null}
         </div>
 
-        <div className="section-title row">
-          <span>项目别名</span>
-          {project.alias ? (
-            <button
-              className="link"
-              onClick={() => {
-                setAliasValue("");
-                void onSaveAlias(null);
-              }}
-            >
-              清除
-            </button>
-          ) : null}
-        </div>
-        <div className="command-row">
-          <input
-            className="input"
-            value={aliasValue}
-            placeholder="留空则显示原项目名"
-            onChange={(event) => setAliasValue(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void submitAlias();
-            }}
-          />
-          <button
-            className="btn btn-primary"
-            disabled={aliasSaving || aliasValue.trim() === (project.alias ?? "")}
-            onClick={() => void submitAlias()}
-          >
-            保存
-          </button>
-        </div>
-
-        <div className="section-title">启动命令</div>
-        <div className="command-row">
-          <input
-            className="input mono"
-            value={command}
-            spellCheck={false}
-            onChange={(e) => setCommand(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void submit();
-            }}
-            placeholder="输入启动命令"
-          />
-          <button
-            className="btn btn-primary"
-            disabled={!command.trim() || pending}
-            onClick={() => void submit()}
-          >
-            {pending ? "运行中" : "运行"}
-          </button>
-        </div>
-
         {project.scripts.length > 0 ? (
           <>
             <div className="section-title">启动脚本</div>
@@ -240,7 +177,7 @@ export default function ProjectDetail({
                   aria-label="启动脚本"
                   onClick={() => {
                     const target = project.scripts.find((item) => item.name === script);
-                    if (target) onRunScript(target.command);
+                    if (target) onRunScript(target.command, target.port);
                   }}
                 >
                   <Play size={13} fill="currentColor" />
@@ -289,6 +226,33 @@ export default function ProjectDetail({
           从工具箱移除
         </button>
       </div>
+
+      <Dialog
+        open={cleanOpen}
+        onOpenChange={(open) => {
+          if (!open && !cleaning) setCleanOpen(false);
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>删除 node_modules</DialogTitle>
+          <DialogDescription className="modal-text">
+            确定删除「{projectLabel(project)}」的 node_modules 目录吗？该操作不可撤销，删除后需重新安装依赖才能启动项目。
+          </DialogDescription>
+          <DialogFooter>
+            <button
+              className="btn btn-secondary"
+              disabled={cleaning}
+              onClick={() => setCleanOpen(false)}
+            >
+              取消
+            </button>
+            <button className="btn btn-danger" disabled={cleaning} onClick={() => void confirmClean()}>
+              {cleaning ? <Loader2 size={13} className="spin" /> : null}
+              {cleaning ? "删除中…" : "删除"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 }

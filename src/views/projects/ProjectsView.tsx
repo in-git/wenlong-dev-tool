@@ -8,6 +8,8 @@ import { openInExplorer } from "../../api";
 import { CATEGORY_META, formatTime, matchCategory, type CategoryKey } from "../../kinds";
 import type { LogLine, Project } from "../../types";
 import Tip from "../../components/Tip";
+import FolderCard from "./components/FolderCard";
+import FolderDetail from "./components/FolderDetail";
 import ProjectCard from "./components/ProjectCard";
 import ProjectDetail from "./components/ProjectDetail";
 import ProjectFilters, { type Filter } from "./components/ProjectFilters";
@@ -17,6 +19,26 @@ import RemoveProjectDialog from "./components/RemoveProjectDialog";
 import { isActive, useProjects } from "./hooks/useProjects";
 
 let lastToast = { text: "", at: 0 };
+
+interface FolderGroup {
+  key: string;
+  path: string;
+  name: string;
+  projects: Project[];
+}
+
+type TreeItem = { kind: "folder"; group: FolderGroup } | { kind: "project"; project: Project };
+
+function parentPath(path: string): string {
+  const parts = path.split(/[\\/]/);
+  parts.pop();
+  return parts.join("\\");
+}
+
+function folderName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
 
 export default function ProjectsView() {
   const notify = useCallback((text: string, tone: "ok" | "error" = "ok") => {
@@ -43,22 +65,26 @@ export default function ProjectsView() {
     runScript,
     startAll,
     stopAll,
-    runCommand,
-    saveAlias,
     remove,
     clearLogs,
+    cleanNodeModules,
   } = useProjects(notify);
 
   const [filter, setFilter] = useState<Filter>("all");
   const [category, setCategory] = useState<CategoryKey>("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [dragActive, setDragActive] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
   const [qrProject, setQrProject] = useState<Project | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelected(null);
+      if (event.key === "Escape") {
+        setSelected(null);
+        setSelectedFolder(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -134,6 +160,19 @@ export default function ProjectsView() {
     [notify],
   );
 
+  const cleanModules = useCallback(
+    async (id: string) => {
+      try {
+        await cleanNodeModules(id);
+        notify("已删除 node_modules");
+      } catch (error) {
+        notify(String(error), "error");
+        throw error;
+      }
+    },
+    [cleanNodeModules, notify],
+  );
+
   const copyText = useCallback(
     async (text: string, message: string) => {
       try {
@@ -170,6 +209,50 @@ export default function ProjectsView() {
     [copyText, notify],
   );
 
+  const toggleFolder = useCallback((key: string) => {
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }, []);
+
+  const openFolder = useCallback((key: string) => {
+    setSelected(null);
+    setSelectedFolder(key);
+  }, []);
+
+  const startGroup = useCallback(
+    (list: Project[]) => {
+      const targets = list.filter((project) => {
+        const status = runs[project.id]?.status ?? "stopped";
+        return status === "stopped" || status === "error";
+      });
+      void Promise.all(targets.map((project) => start(project.id)));
+    },
+    [runs, start],
+  );
+
+  const stopGroup = useCallback(
+    (list: Project[]) => {
+      const targets = list.filter((project) => {
+        const status = runs[project.id]?.status ?? "stopped";
+        return (
+          status === "running" ||
+          status === "starting" ||
+          status === "installing" ||
+          status === "stopping"
+        );
+      });
+      void Promise.all(targets.map((project) => stop(project.id)));
+    },
+    [runs, stop],
+  );
+
   const counts = useMemo(() => {
     const running = projects.filter((project) => isActive(runs[project.id])).length;
     return { all: projects.length, running, stopped: projects.length - running };
@@ -191,10 +274,63 @@ export default function ProjectsView() {
     return [...list].sort((a, b) => b.runCount - a.runCount);
   }, [projects, runs, filter, category]);
 
+  const folderGroups = useMemo(() => {
+    const map = new Map<string, FolderGroup>();
+    for (const project of visible) {
+      const path = parentPath(project.path);
+      const key = path.toLowerCase();
+      const group = map.get(key);
+      if (group) {
+        group.projects.push(project);
+      } else {
+        map.set(key, { key, path, name: folderName(path), projects: [project] });
+      }
+    }
+    return map;
+  }, [visible]);
+
+  const treeItems = useMemo(() => {
+    const items: TreeItem[] = [];
+    const seen = new Set<string>();
+    for (const project of visible) {
+      const key = parentPath(project.path).toLowerCase();
+      const group = folderGroups.get(key);
+      if (!group || group.projects.length < 2) {
+        items.push({ kind: "project", project });
+        continue;
+      }
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ kind: "folder", group });
+    }
+    return items;
+  }, [visible, folderGroups]);
+
+  const selectedGroupRaw = selectedFolder ? folderGroups.get(selectedFolder) : undefined;
+  const selectedFolderGroup =
+    selectedGroupRaw && selectedGroupRaw.projects.length >= 2 ? selectedGroupRaw : null;
+
   const selectedProject = projects.find((project) => project.id === selected) ?? null;
   const allStarted =
     projects.length > 0 && projects.every((project) => isActive(runs[project.id]));
   const title = CATEGORY_META.find((meta) => meta.key === category)?.label ?? "全部项目";
+
+  const renderProjectCard = (project: Project) => (
+    <ProjectCard
+      key={project.id}
+      project={project}
+      run={runs[project.id]}
+      onSelect={setSelected}
+      onStart={(id) => void start(id)}
+      onStop={(id) => void stop(id)}
+      onRestart={(id) => void restart(id)}
+      onRemove={requestRemove}
+      onOpenLink={(project) => void openLink(project)}
+      onReveal={(project) => void openInExplorer(project.path)}
+      onCopyPath={(project) => void copyPath(project)}
+      onShowQr={(project) => setQrProject(project)}
+    />
+  );
 
   return (
     <>
@@ -281,29 +417,40 @@ export default function ProjectsView() {
             <div className="filter-empty">该分类下暂无项目</div>
           ) : (
             <div className="grid">
-              {visible.map((project) => (
-                <ProjectCard
-                  key={project.id}
-                  project={project}
-                  run={runs[project.id]}
-                  onSelect={setSelected}
-                  onStart={(id) => void start(id)}
-                  onStop={(id) => void stop(id)}
-                  onRestart={(id) => void restart(id)}
-                  onRemove={requestRemove}
-                  onOpenLink={(project) => void openLink(project)}
-                  onReveal={(project) => void openInExplorer(project.path)}
-                  onCopyPath={(project) => void copyPath(project)}
-                  onShowQr={(project) => setQrProject(project)}
-                />
-              ))}
+              {treeItems.map((item) => {
+                if (item.kind === "project") return renderProjectCard(item.project);
+
+                const { group } = item;
+                return (
+                  <FolderCard
+                    key={`folder-${group.key}`}
+                    path={group.path}
+                    name={group.name}
+                    projects={group.projects}
+                    runs={runs}
+                    expanded={!collapsedFolders.has(group.key)}
+                    onToggle={() => toggleFolder(group.key)}
+                    onOpen={() => openFolder(group.key)}
+                    onStartAll={() => startGroup(group.projects)}
+                    onStopAll={() => stopGroup(group.projects)}
+                  >
+                    {group.projects.map(renderProjectCard)}
+                  </FolderCard>
+                );
+              })}
             </div>
           )}
         </section>
       </main>
 
-      {selectedProject ? (
-        <div className="drawer-backdrop" onClick={() => setSelected(null)} />
+      {selectedProject || selectedFolderGroup ? (
+        <div
+          className="drawer-backdrop"
+          onClick={() => {
+            setSelected(null);
+            setSelectedFolder(null);
+          }}
+        />
       ) : null}
 
       {selectedProject ? (
@@ -314,21 +461,33 @@ export default function ProjectsView() {
           logs={logs[selectedProject.id] ?? []}
           onClose={() => setSelected(null)}
           onStart={() => void start(selectedProject.id)}
-          onSaveAlias={async (alias) => {
-            try {
-              await saveAlias(selectedProject.id, alias);
-              notify(alias ? "别名已保存" : "别名已清除");
-            } catch (error) {
-              notify(String(error), "error");
-            }
-          }}
-          onRunScript={(command) => void runScript(selectedProject.id, command)}
+          onRunScript={(command, port) => void runScript(selectedProject.id, command, port)}
           onOpenLink={() => void openLink(selectedProject)}
-          onRunCommand={(command) => runCommand(selectedProject.id, command)}
           onReveal={() => void openInExplorer(selectedProject.path)}
           onClearLogs={() => clearLogs(selectedProject.id)}
           onCopyLogs={() => copyLogs(logs[selectedProject.id] ?? [])}
+          onCleanModules={() => cleanModules(selectedProject.id)}
           onRemove={() => requestRemove(selectedProject)}
+        />
+      ) : null}
+
+      {selectedFolderGroup ? (
+        <FolderDetail
+          key={selectedFolderGroup.key}
+          name={selectedFolderGroup.name}
+          path={selectedFolderGroup.path}
+          projects={selectedFolderGroup.projects}
+          runs={runs}
+          onClose={() => setSelectedFolder(null)}
+          onOpenProject={(id) => {
+            setSelectedFolder(null);
+            setSelected(id);
+          }}
+          onStartAll={() => startGroup(selectedFolderGroup.projects)}
+          onStopAll={() => stopGroup(selectedFolderGroup.projects)}
+          onStartProject={(id) => void start(id)}
+          onStopProject={(id) => void stop(id)}
+          onReveal={() => void openInExplorer(selectedFolderGroup.path)}
         />
       ) : null}
 
