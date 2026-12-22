@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronRight, Folder, Info, Play, Square } from "lucide-react";
+import { ChevronRight, Folder, Info, Play, Square, Trash2 } from "lucide-react";
 import { shortPath } from "../../../kinds";
 import type { Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
@@ -14,6 +14,8 @@ interface Props {
   onOpen: () => void;
   onStartAll: () => void;
   onStopAll: () => void;
+  onRemove: () => void;
+  dragHandle?: ReactNode;
   children: ReactNode;
 }
 
@@ -27,6 +29,8 @@ export default function FolderCard({
   onOpen,
   onStartAll,
   onStopAll,
+  onRemove,
+  dragHandle,
   children,
 }: Props) {
   const running = projects.filter((project) => {
@@ -64,6 +68,7 @@ export default function FolderCard({
         {running > 0 ? <span className="folder-running">{running} 运行中</span> : null}
 
         <div className="folder-actions">
+          {dragHandle}
           <Tip label="一键启动所有子项目" placement="bottom">
             <button className="icon-btn" disabled={startable === 0} onClick={onStartAll}>
               <Play size={12} fill="currentColor" />
@@ -77,6 +82,11 @@ export default function FolderCard({
           <Tip label="文件夹详情" placement="bottom">
             <button className="icon-btn" onClick={onOpen}>
               <Info size={14} />
+            </button>
+          </Tip>
+          <Tip label="删除文件夹" placement="bottom">
+            <button className="icon-btn danger" onClick={onRemove}>
+              <Trash2 size={13} />
             </button>
           </Tip>
         </div>

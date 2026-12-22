@@ -74,6 +74,8 @@ export interface RunState {
   status: RunStatus;
   pid?: number | null;
   exitCode?: number | null;
+  /** 启动时间戳（毫秒），停止后清空，用于展示运行时长 */
+  startedAt?: number;
   /** 程序是否已在日志中输出真实端口（即启动完成，链接可用） */
   ready?: boolean;
 }

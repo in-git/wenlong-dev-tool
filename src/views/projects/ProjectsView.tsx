@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { ChevronRight, FolderPlus, Loader2, Play, RefreshCw, Square } from "lucide-react";
+import {
+  closestCenter,
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ChevronRight, FolderPlus, GripVertical, Loader2, Play, RefreshCw, Square } from "lucide-react";
 import { openInExplorer } from "../../api";
-import { CATEGORY_META, formatTime, matchCategory, type CategoryKey } from "../../kinds";
+import { CATEGORY_META, formatTime, matchCategory, projectLabel, type CategoryKey } from "../../kinds";
 import type { LogLine, Project } from "../../types";
 import Tip from "../../components/Tip";
 import FolderCard from "./components/FolderCard";
@@ -15,7 +25,7 @@ import ProjectDetail from "./components/ProjectDetail";
 import ProjectFilters, { type Filter } from "./components/ProjectFilters";
 import EmptyState from "./components/EmptyState";
 import QrDialog from "./components/QrDialog";
-import RemoveProjectDialog from "./components/RemoveProjectDialog";
+import ConfirmDialog from "./components/ConfirmDialog";
 import { isActive, useProjects } from "./hooks/useProjects";
 
 let lastToast = { text: "", at: 0 };
@@ -28,6 +38,10 @@ interface FolderGroup {
 }
 
 type TreeItem = { kind: "folder"; group: FolderGroup } | { kind: "project"; project: Project };
+
+function treeKey(item: TreeItem): string {
+  return item.kind === "folder" ? `folder:${item.group.key}` : `project:${item.project.id}`;
+}
 
 function parentPath(path: string): string {
   const parts = path.split(/[\\/]/);
@@ -65,6 +79,7 @@ export default function ProjectsView() {
     runScript,
     startAll,
     stopAll,
+    reorder,
     remove,
     clearLogs,
     cleanNodeModules,
@@ -74,9 +89,10 @@ export default function ProjectsView() {
   const [category, setCategory] = useState<CategoryKey>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [dragActive, setDragActive] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
+  const [pendingRemoveFolder, setPendingRemoveFolder] = useState<FolderGroup | null>(null);
   const [qrProject, setQrProject] = useState<Project | null>(null);
 
   useEffect(() => {
@@ -148,6 +164,28 @@ export default function ProjectsView() {
     }
   }, [pendingRemove, remove, notify]);
 
+  const requestRemoveFolder = useCallback((group: FolderGroup) => {
+    setPendingRemoveFolder(group);
+  }, []);
+
+  const confirmRemoveFolder = useCallback(async () => {
+    if (!pendingRemoveFolder) return;
+    const { key, name, projects: items } = pendingRemoveFolder;
+    try {
+      // 逐个移除，后端会先终止仍在运行的进程
+      for (const project of items) {
+        await remove(project.id);
+      }
+      if (selected && items.some((project) => project.id === selected)) setSelected(null);
+      if (selectedFolder === key) setSelectedFolder(null);
+      notify(`已移除文件夹「${name}」`);
+    } catch (error) {
+      notify(String(error), "error");
+    } finally {
+      setPendingRemoveFolder(null);
+    }
+  }, [pendingRemoveFolder, remove, notify, selected, selectedFolder]);
+
   const openLink = useCallback(
     async (project: Project) => {
       if (!project.port) return;
@@ -210,7 +248,7 @@ export default function ProjectsView() {
   );
 
   const toggleFolder = useCallback((key: string) => {
-    setCollapsedFolders((prev) => {
+    setExpandedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
         next.delete(key);
@@ -271,7 +309,7 @@ export default function ProjectsView() {
     if (filter === "running") list = list.filter((project) => isActive(runs[project.id]));
     if (filter === "stopped") list = list.filter((project) => !isActive(runs[project.id]));
     if (category !== "all") list = list.filter((project) => matchCategory(project, category));
-    return [...list].sort((a, b) => b.runCount - a.runCount);
+    return list;
   }, [projects, runs, filter, category]);
 
   const folderGroups = useMemo(() => {
@@ -306,6 +344,31 @@ export default function ProjectsView() {
     return items;
   }, [visible, folderGroups]);
 
+  const treeKeys = useMemo(() => treeItems.map(treeKey), [treeItems]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+  );
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) return;
+      const oldIndex = treeKeys.indexOf(String(active.id));
+      const newIndex = treeKeys.indexOf(String(over.id));
+      if (oldIndex < 0 || newIndex < 0) return;
+      const next = arrayMove(treeItems, oldIndex, newIndex);
+      // 文件夹作为一个整体移动，展开成项目 id 顺序后持久化
+      const ids = next.flatMap((item) =>
+        item.kind === "folder"
+          ? item.group.projects.map((project) => project.id)
+          : [item.project.id],
+      );
+      void reorder(ids);
+    },
+    [treeItems, treeKeys, reorder],
+  );
+
   const selectedGroupRaw = selectedFolder ? folderGroups.get(selectedFolder) : undefined;
   const selectedFolderGroup =
     selectedGroupRaw && selectedGroupRaw.projects.length >= 2 ? selectedGroupRaw : null;
@@ -315,10 +378,11 @@ export default function ProjectsView() {
     projects.length > 0 && projects.every((project) => isActive(runs[project.id]));
   const title = CATEGORY_META.find((meta) => meta.key === category)?.label ?? "全部项目";
 
-  const renderProjectCard = (project: Project) => (
+  const renderProjectCard = (project: Project, dragHandle?: ReactNode) => (
     <ProjectCard
       key={project.id}
       project={project}
+      dragHandle={dragHandle}
       run={runs[project.id]}
       onSelect={setSelected}
       onStart={(id) => void start(id)}
@@ -416,29 +480,50 @@ export default function ProjectsView() {
           ) : visible.length === 0 ? (
             <div className="filter-empty">该分类下暂无项目</div>
           ) : (
-            <div className="grid">
-              {treeItems.map((item) => {
-                if (item.kind === "project") return renderProjectCard(item.project);
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+            >
+              <SortableContext items={treeKeys} strategy={verticalListSortingStrategy}>
+                <div className="grid">
+                  {treeItems.map((item) => {
+                    const key = treeKey(item);
 
-                const { group } = item;
-                return (
-                  <FolderCard
-                    key={`folder-${group.key}`}
-                    path={group.path}
-                    name={group.name}
-                    projects={group.projects}
-                    runs={runs}
-                    expanded={!collapsedFolders.has(group.key)}
-                    onToggle={() => toggleFolder(group.key)}
-                    onOpen={() => openFolder(group.key)}
-                    onStartAll={() => startGroup(group.projects)}
-                    onStopAll={() => stopGroup(group.projects)}
-                  >
-                    {group.projects.map(renderProjectCard)}
-                  </FolderCard>
-                );
-              })}
-            </div>
+                    if (item.kind === "project") {
+                      return (
+                        <SortableItem key={key} id={key}>
+                          {(handle) => renderProjectCard(item.project, handle)}
+                        </SortableItem>
+                      );
+                    }
+
+                    const { group } = item;
+                    return (
+                      <SortableItem key={key} id={key}>
+                        {(handle) => (
+                          <FolderCard
+                            path={group.path}
+                            name={group.name}
+                            projects={group.projects}
+                            runs={runs}
+                            expanded={expandedFolders.has(group.key)}
+                            onToggle={() => toggleFolder(group.key)}
+                            onOpen={() => openFolder(group.key)}
+                            onStartAll={() => startGroup(group.projects)}
+                            onStopAll={() => stopGroup(group.projects)}
+                            onRemove={() => requestRemoveFolder(group)}
+                            dragHandle={handle}
+                          >
+                            {group.projects.map((project) => renderProjectCard(project))}
+                          </FolderCard>
+                        )}
+                      </SortableItem>
+                    );
+                  })}
+                </div>
+              </SortableContext>
+            </DndContext>
           )}
         </section>
       </main>
@@ -493,10 +578,22 @@ export default function ProjectsView() {
 
       <QrDialog project={qrProject} onClose={() => setQrProject(null)} />
 
-      <RemoveProjectDialog
-        project={pendingRemove}
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title="删除项目"
+        message={`确定从工具箱移除「${pendingRemove ? projectLabel(pendingRemove) : ""}」吗？若项目正在运行会先终止进程，项目文件不会被删除。`}
         onClose={() => setPendingRemove(null)}
         onConfirm={() => void confirmRemove()}
+      />
+
+      <ConfirmDialog
+        open={pendingRemoveFolder !== null}
+        title="删除文件夹"
+        message={`确定从工具箱移除文件夹「${pendingRemoveFolder?.name ?? ""}」下的 ${
+          pendingRemoveFolder?.projects.length ?? 0
+        } 个项目吗？运行中的项目会先终止进程，项目文件不会被删除。`}
+        onClose={() => setPendingRemoveFolder(null)}
+        onConfirm={() => void confirmRemoveFolder()}
       />
 
       {dragActive ? <div className="drop-overlay" /> : null}
@@ -510,5 +607,49 @@ export default function ProjectsView() {
         </div>
       ) : null}
     </>
+  );
+}
+
+function SortableItem({
+  id,
+  children,
+}: {
+  id: string;
+  children: (handle: ReactNode) => ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id });
+
+  const style: CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.55 : undefined,
+  };
+
+  const handle = (
+    <Tip label="拖拽排序" placement="bottom">
+      <button
+        ref={setActivatorNodeRef}
+        className="icon-btn drag-handle"
+        aria-label="拖拽排序"
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical size={13} />
+      </button>
+    </Tip>
+  );
+
+  return (
+    <div ref={setNodeRef} className="sortable-item" style={style}>
+      {children(handle)}
+    </div>
   );
 }

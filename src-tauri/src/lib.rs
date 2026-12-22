@@ -192,6 +192,26 @@ fn list_projects(state: State<'_, AppState>) -> Vec<Project> {
         .unwrap_or_default()
 }
 
+/// 按拖拽后的顺序保存项目排列；未传入的项目保持原有相对顺序追加在末尾
+#[tauri::command]
+fn reorder_projects(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), String> {
+    let mut pending = state
+        .projects
+        .lock()
+        .map_err(|_| "状态锁定失败")?
+        .clone();
+    let mut ordered = Vec::with_capacity(pending.len());
+    for id in &ids {
+        if let Some(index) = pending.iter().position(|project| &project.id == id) {
+            ordered.push(pending.remove(index));
+        }
+    }
+    ordered.extend(pending);
+    *state.projects.lock().map_err(|_| "状态锁定失败")? = ordered;
+    persist(state.inner());
+    Ok(())
+}
+
 #[tauri::command]
 fn list_running(state: State<'_, AppState>) -> Vec<RunningInfo> {
     state
@@ -1001,6 +1021,7 @@ pub fn run() {
             scan_and_add,
             rescan_projects,
             list_projects,
+            reorder_projects,
             list_running,
             read_project_log,
             start_project,

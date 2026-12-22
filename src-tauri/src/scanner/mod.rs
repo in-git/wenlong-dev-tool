@@ -101,7 +101,7 @@ pub fn scan(root: &Path) -> ScanResult {
             result.truncated = true;
             break;
         }
-        if let Some(project) = detect(&dir) {
+        if let Some(project) = detect(&dir, &start) {
             result.projects.push(project);
         }
     }
@@ -151,9 +151,9 @@ fn collect_dirs(dir: &Path, depth: usize, dirs: &mut Vec<PathBuf>, result: &mut 
     }
 }
 
-fn detect(dir: &Path) -> Option<Project> {
+fn detect(dir: &Path, root: &Path) -> Option<Project> {
     node::detect(dir)
-        .or_else(|| java::detect_maven(dir))
+        .or_else(|| java::detect_maven(dir, root))
         .or_else(|| java::detect_gradle(dir))
         .or_else(|| python::detect(dir))
         .or_else(|| rust::detect(dir))

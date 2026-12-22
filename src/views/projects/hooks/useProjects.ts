@@ -7,6 +7,7 @@ import {
   readProjectLog,
   removeNodeModules,
   removeProject,
+  reorderProjects,
   restartProject,
   rescanProjects,
   scanAndAdd,
@@ -43,7 +44,10 @@ export function useProjects(notify: Notify) {
         setProjects(list);
         setRuns(
           Object.fromEntries(
-            running.map((item) => [item.id, { status: "running", pid: item.pid } as RunState]),
+            running.map((item) => [
+              item.id,
+              { status: "running", pid: item.pid, startedAt: item.startedAt } as RunState,
+            ]),
           ),
         );
       } catch (error) {
@@ -79,12 +83,14 @@ export function useProjects(notify: Notify) {
 
       setRuns((prev) => {
         const before = prev[id];
+        const ended = status === "stopped" || status === "error";
         return {
           ...prev,
           [id]: {
             status,
             pid: pid ?? before?.pid ?? null,
             exitCode: exitCode ?? null,
+            startedAt: ended ? undefined : before?.startedAt,
             ready: status === "running" ? before?.ready ?? false : false,
           },
         };
@@ -205,12 +211,16 @@ export function useProjects(notify: Notify) {
 
   const start = useCallback(
     async (id: string, command?: string, port?: number | null) => {
-      startAt.current[id] = Date.now();
+      const startedAt = Date.now();
+      startAt.current[id] = startedAt;
       delete stoppedByUser.current[id];
-      setRuns((prev) => ({ ...prev, [id]: { status: "starting", pid: prev[id]?.pid ?? null } }));
+      setRuns((prev) => ({
+        ...prev,
+        [id]: { status: "starting", pid: prev[id]?.pid ?? null, startedAt },
+      }));
       try {
         const pid = await startProject(id, command, port);
-        setRuns((prev) => ({ ...prev, [id]: { status: "running", pid } }));
+        setRuns((prev) => ({ ...prev, [id]: { status: "running", pid, startedAt } }));
         setProjects((prev) =>
           prev.map((item) => (item.id === id ? { ...item, runCount: item.runCount + 1 } : item)),
         );
@@ -239,12 +249,16 @@ export function useProjects(notify: Notify) {
 
   const restart = useCallback(
     async (id: string, command?: string, port?: number | null) => {
-      startAt.current[id] = Date.now();
+      const startedAt = Date.now();
+      startAt.current[id] = startedAt;
       delete stoppedByUser.current[id];
-      setRuns((prev) => ({ ...prev, [id]: { status: "starting", pid: prev[id]?.pid ?? null } }));
+      setRuns((prev) => ({
+        ...prev,
+        [id]: { status: "starting", pid: prev[id]?.pid ?? null, startedAt },
+      }));
       try {
         const pid = await restartProject(id, command, port);
-        setRuns((prev) => ({ ...prev, [id]: { status: "running", pid } }));
+        setRuns((prev) => ({ ...prev, [id]: { status: "running", pid, startedAt } }));
         setProjects((prev) =>
           prev.map((item) => (item.id === id ? { ...item, runCount: item.runCount + 1 } : item)),
         );
@@ -289,6 +303,45 @@ export function useProjects(notify: Notify) {
     await Promise.all(targets.map((project) => stop(project.id)));
   }, [projects, runs, stop]);
 
+  const reorder = useCallback(
+    async (ids: string[]) => {
+      const previous = projectsRef.current;
+      const byId = new Map(previous.map((project) => [project.id, project]));
+      const included = new Set(ids);
+
+      // 未参与排序（被筛选隐藏）的项目跟在它前面的可见项目之后，避免被甩到列表末尾
+      const hiddenAfter = new Map<string, Project[]>();
+      let anchor = "";
+      for (const project of previous) {
+        if (included.has(project.id)) {
+          anchor = project.id;
+          continue;
+        }
+        const bucket = hiddenAfter.get(anchor) ?? [];
+        bucket.push(project);
+        hiddenAfter.set(anchor, bucket);
+      }
+
+      const next: Project[] = [...(hiddenAfter.get("") ?? [])];
+      for (const id of ids) {
+        const project = byId.get(id);
+        if (!project) continue;
+        next.push(project);
+        const hidden = hiddenAfter.get(id);
+        if (hidden) next.push(...hidden);
+      }
+
+      setProjects(next);
+      try {
+        await reorderProjects(next.map((project) => project.id));
+      } catch (error) {
+        setProjects(previous);
+        notify(String(error), "error");
+      }
+    },
+    [notify],
+  );
+
   const remove = useCallback(async (id: string) => {
     await removeProject(id);
     setProjects((prev) => prev.filter((item) => item.id !== id));
@@ -328,6 +381,7 @@ export function useProjects(notify: Notify) {
     runScript,
     startAll,
     stopAll,
+    reorder,
     remove,
     clearLogs,
     cleanNodeModules,

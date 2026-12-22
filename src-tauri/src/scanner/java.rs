@@ -5,14 +5,17 @@ use super::Project;
 use std::fs;
 use std::path::Path;
 
-pub fn detect_maven(dir: &Path) -> Option<Project> {
+pub fn detect_maven(dir: &Path, root: &Path) -> Option<Project> {
     let pom = dir.join("pom.xml");
     if !pom.is_file() {
         return None;
     }
+    // 多模块工程只在聚合工程上生成一个项目，模块目录不再单独列为项目
+    if !same_dir(dir, root) && is_aggregator_module(dir, root) {
+        return None;
+    }
     let text = read_text(&pom)?;
     let stripped = strip_parent(&text);
-    let name = first_tag(&stripped, "artifactId").unwrap_or_else(|| dir_name(dir));
     let version = first_tag(&stripped, "version").filter(|v| !v.contains("${"));
 
     let spring = text.contains("spring-boot");
@@ -36,6 +39,12 @@ pub fn detect_maven(dir: &Path) -> Option<Project> {
     } else {
         None
     };
+
+    // 聚合工程对外显示启动模块名，避免列表里出现无法直接运行的父工程名
+    let name = boot_module
+        .as_deref()
+        .and_then(|module| module_artifact_id(dir, module))
+        .unwrap_or_else(|| first_tag(&stripped, "artifactId").unwrap_or_else(|| dir_name(dir)));
 
     let command = if let Some(module) = boot_module.as_deref() {
         match boot_jar(dir, module, version.as_deref(), &text) {
@@ -131,6 +140,47 @@ pub fn detect_gradle(dir: &Path) -> Option<Project> {
         None,
         Vec::new(),
     ))
+}
+
+/// 目录是否被扫描根内部的某个聚合工程通过 <modules> 引用（模块目录不是独立项目）
+fn is_aggregator_module(dir: &Path, root: &Path) -> bool {
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let Ok(target) = fs::canonicalize(dir) else {
+        return false;
+    };
+
+    let mut current = target.parent();
+    while let Some(ancestor) = current {
+        if !ancestor.starts_with(&root) {
+            break;
+        }
+        if let Some(text) = read_text(&ancestor.join("pom.xml")) {
+            if module_names(&text)
+                .iter()
+                .any(|name| same_dir(&ancestor.join(name), &target))
+            {
+                return true;
+            }
+        }
+        if ancestor == root {
+            break;
+        }
+        current = ancestor.parent();
+    }
+    false
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn module_artifact_id(dir: &Path, module: &str) -> Option<String> {
+    let text = read_text(&dir.join(module).join("pom.xml"))?;
+    let stripped = strip_parent(&text);
+    first_tag(&stripped, "artifactId").filter(|value| !value.contains("${"))
 }
 
 fn gradle_project_name(dir: &Path) -> Option<String> {

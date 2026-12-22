@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "文龙开发工具箱",
+  "productName": "Wenlong Toolbox",
   "mainBinaryName": "wenlong-toolbox",
   "version": "0.1.0",
   "identifier": "com.wenlong.toolbox",

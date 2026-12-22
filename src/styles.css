@@ -566,6 +566,17 @@ input:focus-visible {
   text-overflow: ellipsis;
 }
 
+.run-duration {
+  flex-shrink: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--green);
+  background: rgba(52, 199, 89, 0.12);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
 .card-meta {
   margin-top: 4px;
   display: flex;
@@ -630,6 +641,22 @@ input:focus-visible {
   margin-left: auto;
   align-self: center;
   flex: 0 0 auto;
+}
+
+/* ---------- Drag sort ---------- */
+.sortable-item {
+  min-width: 0;
+}
+
+.drag-handle {
+  cursor: grab;
+  color: var(--text-3);
+}
+.drag-handle:hover {
+  color: var(--text-2);
+}
+.drag-handle:active {
+  cursor: grabbing;
 }
 
 /* ---------- Folder tree ---------- */
@@ -1321,6 +1348,7 @@ input:focus-visible {
   z-index: 91;
   left: 50%;
   top: 50%;
+  transform: translate(-50%, -50%);
   width: min(420px, calc(100vw - 48px));
   max-height: calc(100vh - 64px);
   overflow: auto;

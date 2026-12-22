@@ -1,3 +1,4 @@
+import { useEffect, useState, type ReactNode } from "react";
 import { Copy, ExternalLink, FolderOpen, Loader2, Play, QrCode, RotateCw, Square, Trash2 } from "lucide-react";
 import { kindMeta, projectLabel, shortPath } from "../../../kinds";
 import type { Project, RunState } from "../../../types";
@@ -16,6 +17,7 @@ interface Props {
   onReveal: (project: Project) => void;
   onCopyPath: (project: Project) => void;
   onShowQr: (project: Project) => void;
+  dragHandle?: ReactNode;
 }
 
 export default function ProjectCard({
@@ -30,11 +32,24 @@ export default function ProjectCard({
   onReveal,
   onCopyPath,
   onShowQr,
+  dragHandle,
 }: Props) {
   const meta = kindMeta(project.kind);
   const status = run?.status ?? "stopped";
   const busy = status === "starting" || status === "installing" || status === "stopping";
   const active = status === "running" || status === "starting";
+
+  const startedAt = run?.startedAt;
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!startedAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  const duration = startedAt ? formatDuration(now - startedAt) : null;
 
   return (
     <article className={`card${active ? " is-running" : ""}`} onClick={() => onSelect(project.id)}>
@@ -46,6 +61,11 @@ export default function ProjectCard({
         <div className="card-head">
           <div className="card-title-row">
             <h3 title={project.name}>{projectLabel(project)}</h3>
+            {duration ? (
+              <span className="run-duration" title="运行时长">
+                {duration}
+              </span>
+            ) : null}
             <StatusIcon status={status} exitCode={run?.exitCode} />
           </div>
 
@@ -76,6 +96,7 @@ export default function ProjectCard({
         </div>
 
         <div className="card-actions" onClick={(e) => e.stopPropagation()}>
+          {dragHandle}
           <Tip label="打开目录" placement="bottom">
             <button className="icon-btn" onClick={() => onReveal(project)}>
               <FolderOpen size={14} />
@@ -128,4 +149,10 @@ export default function ProjectCard({
       </div>
     </article>
   );
+}
+
+function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 }
