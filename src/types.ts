@@ -78,4 +78,8 @@ export interface RunState {
   startedAt?: number;
   /** 程序是否已在日志中输出真实端口（即启动完成，链接可用） */
   ready?: boolean;
+  /** 实际执行的命令 */
+  command?: string | null;
+  /** 端口被外部进程占用而推断出的运行中状态 */
+  external?: boolean;
 }

@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Copy, ExternalLink, FolderOpen, Loader2, Play, QrCode, RotateCw, Square, Trash2 } from "lucide-react";
-import { kindMeta, projectLabel, shortPath } from "../../../kinds";
-import type { Project, RunState } from "../../../types";
+import { formatTime, kindMeta, projectLabel, shortPath } from "../../../kinds";
+import type { LogLine, Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
 import StatusIcon from "../../../components/StatusIcon";
 import { useProjectUrl } from "../hooks/useProjectUrl";
@@ -9,6 +9,7 @@ import { useProjectUrl } from "../hooks/useProjectUrl";
 interface Props {
   project: Project;
   run?: RunState;
+  logs: LogLine[];
   onSelect: (id: string) => void;
   onStart: (id: string) => void;
   onStop: (id: string) => void;
@@ -18,12 +19,14 @@ interface Props {
   onReveal: (project: Project) => void;
   onCopyPath: (project: Project) => void;
   onShowQr: (project: Project) => void;
+  onRunScript: (id: string, command: string, port: number | null) => void;
   dragHandle?: ReactNode;
 }
 
 export default function ProjectCard({
   project,
   run,
+  logs,
   onSelect,
   onStart,
   onStop,
@@ -33,16 +36,19 @@ export default function ProjectCard({
   onReveal,
   onCopyPath,
   onShowQr,
+  onRunScript,
   dragHandle,
 }: Props) {
   const meta = kindMeta(project.kind);
   const status = run?.status ?? "stopped";
   const busy = status === "starting" || status === "installing" || status === "stopping";
   const active = status === "running" || status === "starting";
+  const showConsole = status === "running" || status === "starting" || status === "installing";
   const link = useProjectUrl(project.port);
 
   const startedAt = run?.startedAt;
   const [now, setNow] = useState(() => Date.now());
+  const consoleRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!startedAt) return;
@@ -51,11 +57,23 @@ export default function ProjectCard({
     return () => window.clearInterval(timer);
   }, [startedAt]);
 
+  useEffect(() => {
+    if (consoleRef.current) {
+      consoleRef.current.scrollTop = consoleRef.current.scrollHeight;
+    }
+  }, [logs]);
+
   const duration = startedAt ? formatDuration(now - startedAt) : null;
+  const visibleLogs = logs.slice(-8);
+  const command = run?.command || project.startCommand;
 
   return (
     <article className={`card${active ? " is-running" : ""}`} onClick={() => onSelect(project.id)}>
       <div className="card-top">
+        <div className="card-drag" onClick={(event) => event.stopPropagation()}>
+          {dragHandle}
+        </div>
+
         <div className="tile" style={{ background: meta.color }}>
           {meta.mark}
         </div>
@@ -96,9 +114,33 @@ export default function ProjectCard({
             </Tip>
           </div>
         </div>
+      </div>
 
-        <div className="card-actions" onClick={(e) => e.stopPropagation()}>
-          {dragHandle}
+      <div className="card-actions" onClick={(e) => e.stopPropagation()}>
+        {project.scripts.length > 0 ? (
+          <select
+            className="card-script-select"
+            value=""
+            disabled={busy}
+            aria-label="启动脚本"
+            onChange={(event) => {
+              const target = project.scripts.find((item) => item.name === event.target.value);
+              if (target) onRunScript(project.id, target.command, target.port);
+            }}
+          >
+            <option value="" disabled>
+              启动脚本
+            </option>
+            {project.scripts.map((item) => (
+              <option key={item.name} value={item.name}>
+                {item.name}
+                {item.port ? ` · :${item.port}` : ""}
+              </option>
+            ))}
+          </select>
+        ) : null}
+
+        <div className="card-action-btns">
           <Tip label="打开目录" placement="bottom">
             <button className="icon-btn" onClick={() => onReveal(project)}>
               <FolderOpen size={14} />
@@ -115,6 +157,7 @@ export default function ProjectCard({
             </button>
           ) : active ? (
             <>
+              <span className="card-action-sep" />
               {project.kind === "node" && project.port ? (
                 <Tip label={`打开 ${link}`} placement="bottom">
                   <button className="icon-btn" onClick={() => onOpenLink(project)}>
@@ -141,14 +184,33 @@ export default function ProjectCard({
               </Tip>
             </>
           ) : (
-            <Tip label="启动" placement="bottom">
-              <button className="icon-btn primary" onClick={() => onStart(project.id)}>
-                <Play size={13} fill="currentColor" />
-              </button>
-            </Tip>
+            <>
+              <span className="card-action-sep" />
+              <Tip label="启动" placement="bottom">
+                <button className="icon-btn primary" onClick={() => onStart(project.id)}>
+                  <Play size={13} fill="currentColor" />
+                </button>
+              </Tip>
+            </>
           )}
         </div>
       </div>
+
+      {showConsole ? (
+        <div className="card-console">
+          <div className="card-cmd" title={`cmd /C ${command}`}>
+            cmd /C {command}
+          </div>
+          <div className="card-console-out" ref={consoleRef}>
+            {visibleLogs.map((log, i) => (
+              <div key={`${log.ts}-${i}`} className={`log-line ${log.stream}`}>
+                <span className="log-time">{formatTime(log.ts)}</span>
+                <span className="log-text">{log.line}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </article>
   );
 }

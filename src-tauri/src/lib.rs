@@ -275,6 +275,27 @@ fn reorder_projects(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), 
 }
 
 #[tauri::command]
+fn set_project_alias(
+    state: State<'_, AppState>,
+    id: String,
+    alias: Option<String>,
+) -> Result<(), String> {
+    let trimmed = alias
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    {
+        let mut projects = state.projects.lock().map_err(|_| "状态锁定失败")?;
+        let project = projects
+            .iter_mut()
+            .find(|project| project.id == id)
+            .ok_or_else(|| "项目不存在".to_string())?;
+        project.alias = trimmed;
+    }
+    persist(state.inner());
+    Ok(())
+}
+
+#[tauri::command]
 fn list_running(state: State<'_, AppState>) -> Vec<RunningInfo> {
     state
         .running
@@ -395,7 +416,7 @@ fn start_inner(
     let mut actual_port = desired_port;
     if let Some(port) = desired_port {
         if port_in_use(port) {
-            match find_free_port(port.saturating_add(1)) {
+            match find_random_free_port() {
                 Some(free) => match rewrite_start_command(&chosen, port, free, &project.kind) {
                     Some(rewritten) => {
                         process::append_log(
@@ -758,13 +779,51 @@ fn deps_marker_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
 }
 
 fn port_in_use(port: u16) -> bool {
-    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
+    if std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
         || std::net::TcpListener::bind(("0.0.0.0", port)).is_err()
+    {
+        return true;
+    }
+    let Ok(probe) = std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) else {
+        return false;
+    };
+    drop(probe);
+    std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, port)).is_err()
 }
 
-fn find_free_port(start: u16) -> Option<u16> {
-    let end = start.saturating_add(200);
-    (start..=end).find(|port| !port_in_use(*port))
+#[tauri::command]
+fn list_occupied_projects(state: State<'_, AppState>) -> Vec<String> {
+    state
+        .projects
+        .lock()
+        .map(|projects| {
+            projects
+                .iter()
+                .filter(|project| project.port.is_some_and(port_in_use))
+                .map(|project| project.id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 在 10000-60000 内随机挑选可用端口，指定前先探测，最多连续检查 3 次
+fn find_random_free_port() -> Option<u16> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut state = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0x9e3779b9)
+        ^ (std::process::id() as u64);
+    for _ in 0..3 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let port = 10000 + (state as u32 % 50001) as u16;
+        if !port_in_use(port) {
+            return Some(port);
+        }
+    }
+    None
 }
 
 /// 替换命令中显式出现的端口
@@ -1109,6 +1168,7 @@ pub fn run() {
             rescan_projects,
             list_projects,
             list_roots,
+            list_occupied_projects,
             remove_root,
             reorder_projects,
             list_running,
@@ -1117,6 +1177,7 @@ pub fn run() {
             stop_project,
             restart_project,
             remove_project,
+            set_project_alias,
             remove_node_modules,
             open_in_explorer,
             get_lan_address,

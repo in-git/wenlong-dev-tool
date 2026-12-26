@@ -66,6 +66,7 @@ export default function ProjectsView() {
     stopAll,
     reorder,
     remove,
+    setAlias,
     removeRootPath,
     clearLogs,
     cleanNodeModules,
@@ -331,6 +332,7 @@ export default function ProjectsView() {
       project={project}
       dragHandle={dragHandle}
       run={runs[project.id]}
+      logs={logs[project.id] ?? []}
       onSelect={setSelected}
       onStart={(id) => void start(id)}
       onStop={(id) => void stop(id)}
@@ -340,6 +342,7 @@ export default function ProjectsView() {
       onReveal={(project) => void openInExplorer(project.path)}
       onCopyPath={(project) => void copyPath(project)}
       onShowQr={(project) => setQrProject(project)}
+      onRunScript={(id, command, port) => void runScript(id, command, port)}
     />
   );
 
@@ -479,6 +482,7 @@ export default function ProjectsView() {
           onClearLogs={() => clearLogs(selectedProject.id)}
           onCopyLogs={() => copyLogs(logs[selectedProject.id] ?? [])}
           onCleanModules={() => cleanModules(selectedProject.id)}
+          onSetAlias={(alias) => setAlias(selectedProject.id, alias)}
           onRemove={() => requestRemove(selectedProject)}
         />
       ) : null}

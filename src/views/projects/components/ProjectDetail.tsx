@@ -25,6 +25,7 @@ interface Props {
   onClearLogs: () => void;
   onCopyLogs: () => void;
   onCleanModules: () => Promise<void>;
+  onSetAlias: (alias: string | null) => Promise<void>;
   onRemove: () => void;
 }
 
@@ -40,6 +41,7 @@ export default function ProjectDetail({
   onClearLogs,
   onCopyLogs,
   onCleanModules,
+  onSetAlias,
   onRemove,
 }: Props) {
   const meta = kindMeta(project.kind);
@@ -51,13 +53,24 @@ export default function ProjectDetail({
   const [cleanOpen, setCleanOpen] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [aliasDraft, setAliasDraft] = useState(project.alias ?? "");
   const termRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setAliasDraft(project.alias ?? "");
+  }, [project.id, project.alias]);
 
   useEffect(() => {
     if (autoScroll && termRef.current) {
       termRef.current.scrollTop = termRef.current.scrollHeight;
     }
   }, [logs, autoScroll]);
+
+  const commitAlias = () => {
+    const trimmed = aliasDraft.trim();
+    if (trimmed === (project.alias ?? "")) return;
+    void onSetAlias(trimmed || null);
+  };
 
   const confirmClean = async () => {
     setCleaning(true);
@@ -116,6 +129,23 @@ export default function ProjectDetail({
 
       <div className="drawer-scroll">
         <div className="info-grid">
+          <div className="wide">
+            <label>自定义名称</label>
+            <input
+              className="alias-input"
+              value={aliasDraft}
+              placeholder={project.name}
+              onChange={(event) => setAliasDraft(event.target.value)}
+              onBlur={commitAlias}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+                if (event.key === "Escape") {
+                  setAliasDraft(project.alias ?? "");
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+          </div>
           <div>
             <label>类型</label>
             <span>{meta.label}</span>

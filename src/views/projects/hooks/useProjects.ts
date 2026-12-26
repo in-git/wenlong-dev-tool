@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { projectLabel } from "../../../kinds";
 import {
+  listOccupiedProjects,
   listProjects,
   listRoots,
   listRunning,
@@ -13,6 +14,7 @@ import {
   restartProject,
   rescanProjects,
   scanAndAdd,
+  setProjectAlias,
   startProject,
   stopProject,
 } from "../../../api";
@@ -40,6 +42,44 @@ export function useProjects(notify: Notify) {
     projectsRef.current = projects;
   }, [projects]);
 
+  const syncOccupied = useCallback(async () => {
+    try {
+      const ids = await listOccupiedProjects();
+      const occupied = new Set(ids);
+      setRuns((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const id of occupied) {
+          const current = next[id];
+          if (!current || current.status === "stopped" || current.status === "error") {
+            const project = projectsRef.current.find((item) => item.id === id);
+            next[id] = {
+              status: "running",
+              command: project?.startCommand ?? null,
+              external: true,
+            };
+            changed = true;
+          }
+        }
+        for (const [id, state] of Object.entries(next)) {
+          if (state.external && !occupied.has(id)) {
+            delete next[id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    } catch {
+      // 单次探测失败不影响下一轮
+    }
+  }, []);
+
+  useEffect(() => {
+    void syncOccupied();
+    const timer = window.setInterval(() => void syncOccupied(), 1200);
+    return () => window.clearInterval(timer);
+  }, [syncOccupied]);
+
   useEffect(() => {
     void (async () => {
       try {
@@ -54,7 +94,12 @@ export function useProjects(notify: Notify) {
           Object.fromEntries(
             running.map((item) => [
               item.id,
-              { status: "running", pid: item.pid, startedAt: item.startedAt } as RunState,
+              {
+                status: "running",
+                pid: item.pid,
+                startedAt: item.startedAt,
+                command: item.command,
+              } as RunState,
             ]),
           ),
         );
@@ -191,6 +236,7 @@ export function useProjects(notify: Notify) {
             const outcome = await scanAndAdd(path);
             setProjects(await listProjects());
             setRoots(await listRoots());
+            void syncOccupied();
             if (outcome.added.length > 0) {
               notify("添加成功");
             } else if (outcome.duplicates.length > 0) {
@@ -207,7 +253,7 @@ export function useProjects(notify: Notify) {
         setScanning(false);
       }
     },
-    [notify],
+    [notify, syncOccupied],
   );
 
   const removeRootPath = useCallback(async (path: string) => {
@@ -242,6 +288,23 @@ export function useProjects(notify: Notify) {
     }
   }, [notify]);
 
+  const syncCommands = useCallback(async () => {
+    try {
+      const running = await listRunning();
+      const map = new Map(running.map((item) => [item.id, item.command]));
+      setRuns((prev) => {
+        const next = { ...prev };
+        for (const [id, state] of Object.entries(prev)) {
+          const command = map.get(id);
+          if (command && state.command !== command) next[id] = { ...state, command };
+        }
+        return next;
+      });
+    } catch {
+      // 单次获取失败不影响运行态展示
+    }
+  }, []);
+
   const start = useCallback(
     async (id: string, command?: string, port?: number | null) => {
       const startedAt = Date.now();
@@ -257,13 +320,14 @@ export function useProjects(notify: Notify) {
         setProjects((prev) =>
           prev.map((item) => (item.id === id ? { ...item, runCount: item.runCount + 1 } : item)),
         );
+        void syncCommands();
       } catch (error) {
         delete startAt.current[id];
         setRuns((prev) => ({ ...prev, [id]: { status: "error" } }));
         notify(String(error), "error");
       }
     },
-    [notify],
+    [notify, syncCommands],
   );
 
   const stop = useCallback(
@@ -295,13 +359,14 @@ export function useProjects(notify: Notify) {
         setProjects((prev) =>
           prev.map((item) => (item.id === id ? { ...item, runCount: item.runCount + 1 } : item)),
         );
+        void syncCommands();
       } catch (error) {
         delete startAt.current[id];
         setRuns((prev) => ({ ...prev, [id]: { status: "error" } }));
         notify(String(error), "error");
       }
     },
-    [notify],
+    [notify, syncCommands],
   );
 
   const runScript = useCallback(
@@ -393,6 +458,13 @@ export function useProjects(notify: Notify) {
     delete logOffsets.current[id];
   }, []);
 
+  const setAlias = useCallback(async (id: string, alias: string | null) => {
+    await setProjectAlias(id, alias);
+    setProjects((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, alias } : item)),
+    );
+  }, []);
+
   const clearLogs = useCallback((id: string) => {
     setLogs((prev) => ({ ...prev, [id]: [] }));
   }, []);
@@ -418,6 +490,7 @@ export function useProjects(notify: Notify) {
     stopAll,
     reorder,
     remove,
+    setAlias,
     clearLogs,
     cleanNodeModules,
   };
