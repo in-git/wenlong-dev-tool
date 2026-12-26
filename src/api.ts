@@ -36,3 +36,17 @@ export const openInExplorer = (path: string) =>
 export const hideMainWindow = () => invoke<void>("hide_main_window");
 
 export const quitApp = () => invoke<void>("quit_app");
+
+let lanAddressPromise: Promise<string> | null = null;
+
+export const getLanAddress = () => {
+  if (!lanAddressPromise) {
+    lanAddressPromise = invoke<string>("get_lan_address").catch(() => "localhost");
+  }
+  return lanAddressPromise;
+};
+
+export const getProjectUrl = async (port: number) => {
+  const host = await getLanAddress();
+  return `http://${host}:${port}`;
+};

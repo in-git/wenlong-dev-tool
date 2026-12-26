@@ -1,6 +1,7 @@
 import { QRCodeSVG } from "qrcode.react";
 import { projectLabel } from "../../../kinds";
 import type { Project } from "../../../types";
+import { useProjectUrl } from "../hooks/useProjectUrl";
 import {
   Dialog,
   DialogContent,
@@ -14,6 +15,8 @@ interface Props {
 }
 
 export default function QrDialog({ project, onClose }: Props) {
+  const url = useProjectUrl(project?.port);
+
   return (
     <Dialog
       open={project !== null}
@@ -30,13 +33,13 @@ export default function QrDialog({ project, onClose }: Props) {
           <div className="qr-preview">
             <div className="qr-box">
               <QRCodeSVG
-                value={`http://localhost:${project.port}`}
+                value={url}
                 size={160}
                 bgColor="#ffffff"
                 fgColor="#000000"
               />
             </div>
-            <div className="qr-url">http://localhost:{project.port}</div>
+            <div className="qr-url">{url}</div>
             <div className="qr-hint">{projectLabel(project)}</div>
           </div>
         ) : null}

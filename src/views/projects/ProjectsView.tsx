@@ -14,7 +14,7 @@ import {
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronRight, FolderPlus, GripVertical, Loader2, Play, RefreshCw, Square } from "lucide-react";
-import { openInExplorer } from "../../api";
+import { getProjectUrl, openInExplorer } from "../../api";
 import { CATEGORY_META, formatTime, matchCategory, projectLabel, type CategoryKey } from "../../kinds";
 import type { LogLine, Project } from "../../types";
 import Tip from "../../components/Tip";
@@ -190,7 +190,7 @@ export default function ProjectsView() {
     async (project: Project) => {
       if (!project.port) return;
       try {
-        await openUrl(`http://localhost:${project.port}`);
+        await openUrl(await getProjectUrl(project.port));
       } catch (error) {
         notify(String(error), "error");
       }

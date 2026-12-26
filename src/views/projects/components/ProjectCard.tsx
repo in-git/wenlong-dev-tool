@@ -4,6 +4,7 @@ import { kindMeta, projectLabel, shortPath } from "../../../kinds";
 import type { Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
 import StatusIcon from "../../../components/StatusIcon";
+import { useProjectUrl } from "../hooks/useProjectUrl";
 
 interface Props {
   project: Project;
@@ -38,6 +39,7 @@ export default function ProjectCard({
   const status = run?.status ?? "stopped";
   const busy = status === "starting" || status === "installing" || status === "stopping";
   const active = status === "running" || status === "starting";
+  const link = useProjectUrl(project.port);
 
   const startedAt = run?.startedAt;
   const [now, setNow] = useState(() => Date.now());
@@ -114,7 +116,7 @@ export default function ProjectCard({
           ) : active ? (
             <>
               {project.kind === "node" && project.port ? (
-                <Tip label={`打开 http://localhost:${project.port}`} placement="bottom">
+                <Tip label={`打开 ${link}`} placement="bottom">
                   <button className="icon-btn" onClick={() => onOpenLink(project)}>
                     <ExternalLink size={14} />
                   </button>

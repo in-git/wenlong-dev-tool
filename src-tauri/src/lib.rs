@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -917,6 +918,24 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// 获取本机在局域网中的 IPv4 地址，无法获取时回退到 localhost
+#[tauri::command]
+fn get_lan_address() -> String {
+    let address = UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| {
+            socket.connect("8.8.8.8:80")?;
+            socket.local_addr()
+        })
+        .map(|address| address.ip().to_string())
+        .unwrap_or_else(|_| "localhost".to_string());
+
+    if address == "0.0.0.0" {
+        "localhost".to_string()
+    } else {
+        address
+    }
+}
+
 #[tauri::command]
 fn open_in_explorer(path: String) -> Result<(), String> {
     if !Path::new(&path).exists() {
@@ -1030,6 +1049,7 @@ pub fn run() {
             remove_project,
             remove_node_modules,
             open_in_explorer,
+            get_lan_address,
             hide_main_window,
             quit_app
         ])

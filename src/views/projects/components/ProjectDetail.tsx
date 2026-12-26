@@ -4,6 +4,7 @@ import { formatTime, kindMeta, projectLabel } from "../../../kinds";
 import type { LogLine, Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
 import StatusIcon from "../../../components/StatusIcon";
+import { useProjectUrl } from "../hooks/useProjectUrl";
 import {
   Dialog,
   DialogContent,
@@ -44,6 +45,7 @@ export default function ProjectDetail({
   const meta = kindMeta(project.kind);
   const status = run?.status ?? "stopped";
   const active = status === "running" || status === "starting";
+  const link = useProjectUrl(project.port);
 
   const [script, setScript] = useState("");
   const [cleanOpen, setCleanOpen] = useState(false);
@@ -93,7 +95,7 @@ export default function ProjectDetail({
             </Tip>
           ) : null}
           {project.kind === "node" && project.port && active ? (
-            <Tip label={`打开 http://localhost:${project.port}`} placement="bottom">
+            <Tip label={`打开 ${link}`} placement="bottom">
               <button className="icon-btn" onClick={onOpenLink}>
                 <ExternalLink size={14} />
               </button>
