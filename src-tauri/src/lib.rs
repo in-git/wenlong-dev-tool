@@ -40,6 +40,25 @@ fn persist(state: &AppState) {
     if let (Some(path), Some(projects)) = (path, projects) {
         process::save_projects(&path, &projects);
     }
+    if let Ok(roots) = state.roots.lock() {
+        process::save_roots(&state.root_store, &roots);
+    }
+}
+
+fn normalize_path(path: &str) -> String {
+    let trimmed = path.trim().replace('/', "\\");
+    let stripped = trimmed.trim_end_matches('\\');
+    if stripped.len() == 2 && stripped.as_bytes()[1] == b':' {
+        format!("{}\\", stripped)
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn path_under(path: &str, root: &str) -> bool {
+    let path = normalize_path(path).to_lowercase();
+    let root = normalize_path(root).to_lowercase();
+    path == root || path.starts_with(&format!("{}\\", root))
 }
 
 /// 判断是否为工具自动生成的 Maven 启动命令（旧版本或通用写法），
@@ -98,6 +117,17 @@ fn scan_and_add(state: State<'_, AppState>, path: String) -> Result<AddOutcome, 
         }
     }
 
+    if !added.is_empty() || !duplicates.is_empty() {
+        let norm = normalize_path(&path);
+        if let Ok(mut roots) = state.roots.lock() {
+            if !roots
+                .iter()
+                .any(|item| normalize_path(item).eq_ignore_ascii_case(&norm))
+            {
+                roots.push(norm);
+            }
+        }
+    }
     persist(state.inner());
 
     Ok(AddOutcome {
@@ -106,6 +136,37 @@ fn scan_and_add(state: State<'_, AppState>, path: String) -> Result<AddOutcome, 
         scanned_dirs: result.scanned_dirs,
         truncated: result.truncated,
     })
+}
+
+#[tauri::command]
+fn list_roots(state: State<'_, AppState>) -> Vec<String> {
+    state
+        .roots
+        .lock()
+        .map(|roots| roots.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn remove_root(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<Vec<String>, String> {
+    let inner = state.inner();
+    let ids: Vec<String> = inner
+        .projects
+        .lock()
+        .map_err(|_| "状态锁定失败")?
+        .iter()
+        .filter(|project| path_under(&project.path, &path))
+        .map(|project| project.id.clone())
+        .collect();
+    for id in &ids {
+        remove_project_inner(&app, inner, id);
+    }
+    let norm = normalize_path(&path);
+    if let Ok(mut roots) = inner.roots.lock() {
+        roots.retain(|item| !normalize_path(item).eq_ignore_ascii_case(&norm));
+    }
+    persist(inner);
+    Ok(ids)
 }
 
 #[tauri::command]
@@ -818,17 +879,15 @@ fn restart_project(
     start_inner(&app, inner, &id, command, port)
 }
 
-#[tauri::command]
-fn remove_project(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let inner = state.inner();
-    let _ = stop_inner(&app, inner, &id);
+fn remove_project_inner(app: &AppHandle, inner: &AppState, id: &str) {
+    let _ = stop_inner(app, inner, id);
     std::thread::sleep(Duration::from_millis(300));
     if let Ok(mut running) = inner.running.lock() {
-        running.remove(&id);
+        running.remove(id);
     }
     process::persist_running(inner);
-    process::remove_logs(&app, &id);
-    if let Some(marker) = deps_marker_path(&app, &id) {
+    process::remove_logs(app, id);
+    if let Some(marker) = deps_marker_path(app, id) {
         let _ = fs::remove_file(marker);
     }
 
@@ -836,6 +895,11 @@ fn remove_project(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
         projects.retain(|project| project.id != id);
     }
     persist(inner);
+}
+
+#[tauri::command]
+fn remove_project(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    remove_project_inner(&app, state.inner(), &id);
     Ok(())
 }
 
@@ -985,6 +1049,8 @@ pub fn run() {
             std::fs::create_dir_all(&config_dir)?;
             let store = config_dir.join("projects.json");
             let projects = process::load_projects(&store);
+            let root_store = config_dir.join("roots.json");
+            let roots = process::load_roots(&root_store);
 
             let logs = config_dir.join("logs");
             std::fs::create_dir_all(&logs)?;
@@ -1001,7 +1067,9 @@ pub fn run() {
             app.manage(AppState {
                 projects: Mutex::new(projects),
                 running: Mutex::new(running),
+                roots: Mutex::new(roots),
                 store: Mutex::new(store),
+                root_store,
                 running_store,
             });
 
@@ -1040,6 +1108,8 @@ pub fn run() {
             scan_and_add,
             rescan_projects,
             list_projects,
+            list_roots,
+            remove_root,
             reorder_projects,
             list_running,
             read_project_log,

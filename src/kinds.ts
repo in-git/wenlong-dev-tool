@@ -85,6 +85,23 @@ export function shortPath(path: string, max = 46): string {
   return `${parts[0]}\\…\\${tail}`;
 }
 
+export function normalizePath(path: string): string {
+  const trimmed = path.trim().replace(/\//g, "\\");
+  const stripped = trimmed.replace(/\\+$/, "");
+  return /^[A-Za-z]:$/.test(stripped) ? `${stripped}\\` : stripped;
+}
+
+export function pathUnder(path: string, root: string): boolean {
+  const p = normalizePath(path).toLowerCase();
+  const r = normalizePath(root).toLowerCase();
+  return p === r || p.startsWith(`${r.replace(/\\$/, "")}\\`);
+}
+
+export function folderName(path: string): string {
+  const parts = normalizePath(path).split("\\").filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
 export function formatTime(ts: number): string {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;

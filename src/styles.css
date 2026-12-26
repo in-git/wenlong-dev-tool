@@ -367,6 +367,81 @@ input:focus-visible {
   opacity: 0.8;
 }
 
+.side-section {
+  padding-top: 18px;
+}
+.side-add {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  transition: background 120ms ease, color 120ms ease;
+}
+.side-add:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.side-folders {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.nav-folder {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.nav-folder .nav-item {
+  flex: 1;
+  min-width: 0;
+}
+.nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-folder-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  position: absolute;
+  right: 4px;
+  top: 0;
+  height: 30px;
+  padding-left: 14px;
+  background: linear-gradient(90deg, transparent, var(--surface) 20%);
+}
+.nav-folder:hover .nav-folder-actions {
+  display: flex;
+}
+.nav-folder:hover .nav-count {
+  opacity: 0;
+}
+.nav-mini {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+}
+.nav-mini:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.nav-mini.danger:hover {
+  color: var(--red);
+}
+
 /* ---------- Content ---------- */
 .content {
   flex: 1;
@@ -659,120 +734,9 @@ input:focus-visible {
   cursor: grabbing;
 }
 
-/* ---------- Folder tree ---------- */
-.folder-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
-  transition: border-color 160ms ease, box-shadow 160ms ease;
-}
-.folder-card:hover {
-  border-color: var(--border-strong);
-}
-.folder-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-}
-.folder-toggle {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-3);
-  transition: background 120ms ease, color 120ms ease;
-}
-.folder-toggle:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.folder-toggle svg {
-  transition: transform 150ms ease;
-}
-.folder-toggle.open svg {
-  transform: rotate(90deg);
-}
-.folder-badge {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: var(--accent);
-  background: var(--accent-soft);
-}
 .folder-tint {
   color: var(--accent);
   background: var(--accent-soft);
-}
-.folder-title {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  text-align: left;
-  color: var(--text);
-}
-.folder-title h3 {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.folder-title:hover h3 {
-  color: var(--accent);
-}
-.folder-path {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.folder-running {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--green);
-  white-space: nowrap;
-}
-.folder-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 4px;
-}
-.folder-body {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 12px 12px 32px;
-}
-.folder-body::before {
-  content: "";
-  position: absolute;
-  left: 21px;
-  top: 0;
-  bottom: 14px;
-  width: 1px;
-  background: var(--border);
 }
 .folder-summary {
   font-size: 11px;

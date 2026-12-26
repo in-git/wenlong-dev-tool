@@ -6,6 +6,10 @@ export const scanAndAdd = (path: string) =>
 
 export const listProjects = () => invoke<Project[]>("list_projects");
 
+export const listRoots = () => invoke<string[]>("list_roots");
+
+export const removeRoot = (path: string) => invoke<string[]>("remove_root", { path });
+
 export const reorderProjects = (ids: string[]) =>
   invoke<void>("reorder_projects", { ids });
 

@@ -23,7 +23,9 @@ pub struct ProcEntry {
 pub struct AppState {
     pub projects: Mutex<Vec<Project>>,
     pub running: Mutex<HashMap<String, ProcEntry>>,
+    pub roots: Mutex<Vec<String>>,
     pub store: Mutex<PathBuf>,
+    pub root_store: PathBuf,
     pub running_store: PathBuf,
 }
 
@@ -549,6 +551,22 @@ pub fn save_projects(path: &Path, projects: &[Project]) {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(text) = serde_json::to_string_pretty(projects) {
+        let _ = fs::write(path, text);
+    }
+}
+
+pub fn load_roots(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_roots(path: &Path, roots: &[String]) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(roots) {
         let _ = fs::write(path, text);
     }
 }

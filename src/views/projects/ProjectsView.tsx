@@ -15,44 +15,28 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronRight, FolderPlus, GripVertical, Loader2, Play, RefreshCw, Square } from "lucide-react";
 import { getProjectUrl, openInExplorer } from "../../api";
-import { CATEGORY_META, formatTime, matchCategory, projectLabel, type CategoryKey } from "../../kinds";
+import {
+  CATEGORY_META,
+  folderName,
+  formatTime,
+  matchCategory,
+  normalizePath,
+  pathUnder,
+  projectLabel,
+  type CategoryKey,
+} from "../../kinds";
 import type { LogLine, Project } from "../../types";
 import Tip from "../../components/Tip";
-import FolderCard from "./components/FolderCard";
 import FolderDetail from "./components/FolderDetail";
 import ProjectCard from "./components/ProjectCard";
 import ProjectDetail from "./components/ProjectDetail";
-import ProjectFilters, { type Filter } from "./components/ProjectFilters";
+import ProjectFilters from "./components/ProjectFilters";
 import EmptyState from "./components/EmptyState";
 import QrDialog from "./components/QrDialog";
 import ConfirmDialog from "./components/ConfirmDialog";
 import { isActive, useProjects } from "./hooks/useProjects";
 
 let lastToast = { text: "", at: 0 };
-
-interface FolderGroup {
-  key: string;
-  path: string;
-  name: string;
-  projects: Project[];
-}
-
-type TreeItem = { kind: "folder"; group: FolderGroup } | { kind: "project"; project: Project };
-
-function treeKey(item: TreeItem): string {
-  return item.kind === "folder" ? `folder:${item.group.key}` : `project:${item.project.id}`;
-}
-
-function parentPath(path: string): string {
-  const parts = path.split(/[\\/]/);
-  parts.pop();
-  return parts.join("\\");
-}
-
-function folderName(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path;
-}
 
 export default function ProjectsView() {
   const notify = useCallback((text: string, tone: "ok" | "error" = "ok") => {
@@ -68,10 +52,11 @@ export default function ProjectsView() {
 
   const {
     projects,
+    roots,
     runs,
     logs,
     scanning,
-    addPath,
+    addPaths,
     rescan,
     start,
     stop,
@@ -81,18 +66,18 @@ export default function ProjectsView() {
     stopAll,
     reorder,
     remove,
+    removeRootPath,
     clearLogs,
     cleanNodeModules,
   } = useProjects(notify);
 
-  const [filter, setFilter] = useState<Filter>("all");
   const [category, setCategory] = useState<CategoryKey>("all");
+  const [selectedRoot, setSelectedRoot] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [dragActive, setDragActive] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
-  const [pendingRemoveFolder, setPendingRemoveFolder] = useState<FolderGroup | null>(null);
+  const [pendingRemoveRoot, setPendingRemoveRoot] = useState<string | null>(null);
   const [qrProject, setQrProject] = useState<Project | null>(null);
 
   useEffect(() => {
@@ -118,8 +103,7 @@ export default function ProjectsView() {
           setDragActive(false);
         } else if (payload.type === "drop") {
           setDragActive(false);
-          const path = payload.paths[0];
-          if (path) void addPath(path);
+          if (payload.paths.length > 0) void addPaths(payload.paths);
         }
       })
       .then((fn) => {
@@ -133,12 +117,16 @@ export default function ProjectsView() {
       disposed = true;
       unlisten?.();
     };
-  }, [addPath]);
+  }, [addPaths]);
 
   const pickFolder = useCallback(async () => {
-    const picked = await open({ directory: true, multiple: false, title: "选择项目文件夹" });
-    if (typeof picked === "string") await addPath(picked);
-  }, [addPath]);
+    const picked = await open({ directory: true, multiple: true, title: "选择项目文件夹" });
+    if (Array.isArray(picked)) {
+      if (picked.length > 0) await addPaths(picked);
+    } else if (typeof picked === "string") {
+      await addPaths([picked]);
+    }
+  }, [addPaths]);
 
   const performRescan = useCallback(() => {
     if (projects.length === 0) {
@@ -164,27 +152,25 @@ export default function ProjectsView() {
     }
   }, [pendingRemove, remove, notify]);
 
-  const requestRemoveFolder = useCallback((group: FolderGroup) => {
-    setPendingRemoveFolder(group);
+  const requestRemoveRoot = useCallback((root: string) => {
+    setPendingRemoveRoot(root);
   }, []);
 
-  const confirmRemoveFolder = useCallback(async () => {
-    if (!pendingRemoveFolder) return;
-    const { key, name, projects: items } = pendingRemoveFolder;
+  const confirmRemoveRoot = useCallback(async () => {
+    if (!pendingRemoveRoot) return;
+    const root = pendingRemoveRoot;
     try {
-      // 逐个移除，后端会先终止仍在运行的进程
-      for (const project of items) {
-        await remove(project.id);
-      }
-      if (selected && items.some((project) => project.id === selected)) setSelected(null);
-      if (selectedFolder === key) setSelectedFolder(null);
-      notify(`已移除文件夹「${name}」`);
+      const ids = await removeRootPath(root);
+      if (selected && ids.includes(selected)) setSelected(null);
+      if (selectedRoot === root) setSelectedRoot(null);
+      if (selectedFolder === root) setSelectedFolder(null);
+      notify(`已移除文件夹「${folderName(root)}」`);
     } catch (error) {
       notify(String(error), "error");
     } finally {
-      setPendingRemoveFolder(null);
+      setPendingRemoveRoot(null);
     }
-  }, [pendingRemoveFolder, remove, notify, selected, selectedFolder]);
+  }, [pendingRemoveRoot, removeRootPath, notify, selected, selectedRoot, selectedFolder]);
 
   const openLink = useCallback(
     async (project: Project) => {
@@ -247,23 +233,6 @@ export default function ProjectsView() {
     [copyText, notify],
   );
 
-  const toggleFolder = useCallback((key: string) => {
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
-  }, []);
-
-  const openFolder = useCallback((key: string) => {
-    setSelected(null);
-    setSelectedFolder(key);
-  }, []);
-
   const startGroup = useCallback(
     (list: Project[]) => {
       const targets = list.filter((project) => {
@@ -293,7 +262,7 @@ export default function ProjectsView() {
 
   const counts = useMemo(() => {
     const running = projects.filter((project) => isActive(runs[project.id])).length;
-    return { all: projects.length, running, stopped: projects.length - running };
+    return { all: projects.length, running };
   }, [projects, runs]);
 
   const categoryCounts = useMemo(() => {
@@ -304,47 +273,27 @@ export default function ProjectsView() {
     return result;
   }, [projects]);
 
+  const rootCounts = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const root of roots) result[normalizePath(root).toLowerCase()] = 0;
+    for (const project of projects) {
+      for (const root of roots) {
+        if (pathUnder(project.path, root)) {
+          result[normalizePath(root).toLowerCase()] += 1;
+        }
+      }
+    }
+    return result;
+  }, [projects, roots]);
+
   const visible = useMemo(() => {
     let list = projects;
-    if (filter === "running") list = list.filter((project) => isActive(runs[project.id]));
-    if (filter === "stopped") list = list.filter((project) => !isActive(runs[project.id]));
+    if (selectedRoot) list = list.filter((project) => pathUnder(project.path, selectedRoot));
     if (category !== "all") list = list.filter((project) => matchCategory(project, category));
     return list;
-  }, [projects, runs, filter, category]);
+  }, [projects, selectedRoot, category]);
 
-  const folderGroups = useMemo(() => {
-    const map = new Map<string, FolderGroup>();
-    for (const project of visible) {
-      const path = parentPath(project.path);
-      const key = path.toLowerCase();
-      const group = map.get(key);
-      if (group) {
-        group.projects.push(project);
-      } else {
-        map.set(key, { key, path, name: folderName(path), projects: [project] });
-      }
-    }
-    return map;
-  }, [visible]);
-
-  const treeItems = useMemo(() => {
-    const items: TreeItem[] = [];
-    const seen = new Set<string>();
-    for (const project of visible) {
-      const key = parentPath(project.path).toLowerCase();
-      const group = folderGroups.get(key);
-      if (!group || group.projects.length < 2) {
-        items.push({ kind: "project", project });
-        continue;
-      }
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push({ kind: "folder", group });
-    }
-    return items;
-  }, [visible, folderGroups]);
-
-  const treeKeys = useMemo(() => treeItems.map(treeKey), [treeItems]);
+  const visibleIds = useMemo(() => visible.map((project) => project.id), [visible]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -354,29 +303,27 @@ export default function ProjectsView() {
     (event: DragEndEvent) => {
       const { active, over } = event;
       if (!over || active.id === over.id) return;
-      const oldIndex = treeKeys.indexOf(String(active.id));
-      const newIndex = treeKeys.indexOf(String(over.id));
+      const oldIndex = visibleIds.indexOf(String(active.id));
+      const newIndex = visibleIds.indexOf(String(over.id));
       if (oldIndex < 0 || newIndex < 0) return;
-      const next = arrayMove(treeItems, oldIndex, newIndex);
-      // 文件夹作为一个整体移动，展开成项目 id 顺序后持久化
-      const ids = next.flatMap((item) =>
-        item.kind === "folder"
-          ? item.group.projects.map((project) => project.id)
-          : [item.project.id],
-      );
-      void reorder(ids);
+      void reorder(arrayMove(visibleIds, oldIndex, newIndex));
     },
-    [treeItems, treeKeys, reorder],
+    [visibleIds, reorder],
   );
 
-  const selectedGroupRaw = selectedFolder ? folderGroups.get(selectedFolder) : undefined;
-  const selectedFolderGroup =
-    selectedGroupRaw && selectedGroupRaw.projects.length >= 2 ? selectedGroupRaw : null;
+  const selectedFolderGroup = useMemo(() => {
+    if (!selectedFolder) return null;
+    const list = projects.filter((project) => pathUnder(project.path, selectedFolder));
+    if (list.length === 0) return null;
+    return { name: folderName(selectedFolder), path: selectedFolder, projects: list };
+  }, [selectedFolder, projects]);
 
   const selectedProject = projects.find((project) => project.id === selected) ?? null;
   const allStarted =
     projects.length > 0 && projects.every((project) => isActive(runs[project.id]));
-  const title = CATEGORY_META.find((meta) => meta.key === category)?.label ?? "全部项目";
+  const title = selectedRoot
+    ? folderName(selectedRoot)
+    : (CATEGORY_META.find((meta) => meta.key === category)?.label ?? "全部项目");
 
   const renderProjectCard = (project: Project, dragHandle?: ReactNode) => (
     <ProjectCard
@@ -398,7 +345,16 @@ export default function ProjectsView() {
 
   return (
     <>
-      <ProjectFilters filter={filter} onChange={setFilter} counts={counts} />
+      <ProjectFilters
+        total={projects.length}
+        roots={roots}
+        rootCounts={rootCounts}
+        selectedRoot={selectedRoot}
+        onSelectRoot={setSelectedRoot}
+        onOpenRoot={setSelectedFolder}
+        onRemoveRoot={requestRemoveRoot}
+        onAddFolder={() => void pickFolder()}
+      />
 
       <main className="content">
         <header className="content-header">
@@ -406,7 +362,7 @@ export default function ProjectsView() {
             <div className="breadcrumb">
               <span>项目管理</span>
               <ChevronRight size={11} />
-              <span>项目</span>
+              <span>{selectedRoot ? "文件夹" : "项目"}</span>
             </div>
             <h1>{title}</h1>
             <p className="subtitle">
@@ -485,42 +441,13 @@ export default function ProjectsView() {
               collisionDetection={closestCenter}
               onDragEnd={handleDragEnd}
             >
-              <SortableContext items={treeKeys} strategy={verticalListSortingStrategy}>
+              <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
                 <div className="grid">
-                  {treeItems.map((item) => {
-                    const key = treeKey(item);
-
-                    if (item.kind === "project") {
-                      return (
-                        <SortableItem key={key} id={key}>
-                          {(handle) => renderProjectCard(item.project, handle)}
-                        </SortableItem>
-                      );
-                    }
-
-                    const { group } = item;
-                    return (
-                      <SortableItem key={key} id={key}>
-                        {(handle) => (
-                          <FolderCard
-                            path={group.path}
-                            name={group.name}
-                            projects={group.projects}
-                            runs={runs}
-                            expanded={expandedFolders.has(group.key)}
-                            onToggle={() => toggleFolder(group.key)}
-                            onOpen={() => openFolder(group.key)}
-                            onStartAll={() => startGroup(group.projects)}
-                            onStopAll={() => stopGroup(group.projects)}
-                            onRemove={() => requestRemoveFolder(group)}
-                            dragHandle={handle}
-                          >
-                            {group.projects.map((project) => renderProjectCard(project))}
-                          </FolderCard>
-                        )}
-                      </SortableItem>
-                    );
-                  })}
+                  {visible.map((project) => (
+                    <SortableItem key={project.id} id={project.id}>
+                      {(handle) => renderProjectCard(project, handle)}
+                    </SortableItem>
+                  ))}
                 </div>
               </SortableContext>
             </DndContext>
@@ -558,7 +485,7 @@ export default function ProjectsView() {
 
       {selectedFolderGroup ? (
         <FolderDetail
-          key={selectedFolderGroup.key}
+          key={selectedFolderGroup.path}
           name={selectedFolderGroup.name}
           path={selectedFolderGroup.path}
           projects={selectedFolderGroup.projects}
@@ -587,13 +514,13 @@ export default function ProjectsView() {
       />
 
       <ConfirmDialog
-        open={pendingRemoveFolder !== null}
+        open={pendingRemoveRoot !== null}
         title="删除文件夹"
-        message={`确定从工具箱移除文件夹「${pendingRemoveFolder?.name ?? ""}」下的 ${
-          pendingRemoveFolder?.projects.length ?? 0
+        message={`确定从工具箱移除文件夹「${pendingRemoveRoot ? folderName(pendingRemoveRoot) : ""}」及其 ${
+          pendingRemoveRoot ? rootCounts[normalizePath(pendingRemoveRoot).toLowerCase()] ?? 0 : 0
         } 个项目吗？运行中的项目会先终止进程，项目文件不会被删除。`}
-        onClose={() => setPendingRemoveFolder(null)}
-        onConfirm={() => void confirmRemoveFolder()}
+        onClose={() => setPendingRemoveRoot(null)}
+        onConfirm={() => void confirmRemoveRoot()}
       />
 
       {dragActive ? <div className="drop-overlay" /> : null}

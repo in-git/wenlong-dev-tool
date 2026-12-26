@@ -3,8 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { projectLabel } from "../../../kinds";
 import {
   listProjects,
+  listRoots,
   listRunning,
   readProjectLog,
+  removeRoot,
   removeNodeModules,
   removeProject,
   reorderProjects,
@@ -23,6 +25,7 @@ export const isActive = (state?: RunState) =>
 
 export function useProjects(notify: Notify) {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [roots, setRoots] = useState<string[]>([]);
   const [runs, setRuns] = useState<Record<string, RunState>>({});
   const [logs, setLogs] = useState<Record<string, LogLine[]>>({});
   const [scanning, setScanning] = useState(false);
@@ -40,8 +43,13 @@ export function useProjects(notify: Notify) {
   useEffect(() => {
     void (async () => {
       try {
-        const [list, running] = await Promise.all([listProjects(), listRunning()]);
+        const [list, running, rootList] = await Promise.all([
+          listProjects(),
+          listRunning(),
+          listRoots(),
+        ]);
         setProjects(list);
+        setRoots(rootList);
         setRuns(
           Object.fromEntries(
             running.map((item) => [
@@ -167,27 +175,33 @@ export function useProjects(notify: Notify) {
     };
   }, [runs]);
 
-  const addPath = useCallback(
-    async (path: string) => {
-      const now = Date.now();
+  const addPaths = useCallback(
+    async (paths: string[]) => {
       const state = scanState.current;
-      if (state.inFlight || (path === state.path && now - state.at < 1500)) return;
+      if (state.inFlight || paths.length === 0) return;
       state.inFlight = true;
-      state.path = path;
-      state.at = now;
       setScanning(true);
       try {
-        const outcome = await scanAndAdd(path);
-        setProjects(await listProjects());
-        if (outcome.added.length > 0) {
-          notify("添加成功");
-        } else if (outcome.duplicates.length > 0) {
-          notify("项目已在工具箱中");
-        } else {
-          notify("没有识别到可运行的项目", "error");
+        for (const path of paths) {
+          const now = Date.now();
+          if (path === state.path && now - state.at < 1500) continue;
+          state.path = path;
+          state.at = now;
+          try {
+            const outcome = await scanAndAdd(path);
+            setProjects(await listProjects());
+            setRoots(await listRoots());
+            if (outcome.added.length > 0) {
+              notify("添加成功");
+            } else if (outcome.duplicates.length > 0) {
+              notify("项目已在工具箱中");
+            } else {
+              notify("没有识别到可运行的项目", "error");
+            }
+          } catch (error) {
+            notify(String(error), "error");
+          }
         }
-      } catch (error) {
-        notify(String(error), "error");
       } finally {
         state.inFlight = false;
         setScanning(false);
@@ -195,6 +209,25 @@ export function useProjects(notify: Notify) {
     },
     [notify],
   );
+
+  const removeRootPath = useCallback(async (path: string) => {
+    const ids = await removeRoot(path);
+    const removed = new Set(ids);
+    setProjects((prev) => prev.filter((item) => !removed.has(item.id)));
+    setRoots((prev) => prev.filter((item) => item.toLowerCase() !== path.toLowerCase()));
+    setRuns((prev) => {
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+    setLogs((prev) => {
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+    for (const id of ids) delete logOffsets.current[id];
+    return ids;
+  }, []);
 
   const rescan = useCallback(async () => {
     setScanning(true);
@@ -370,10 +403,12 @@ export function useProjects(notify: Notify) {
 
   return {
     projects,
+    roots,
     runs,
     logs,
     scanning,
-    addPath,
+    addPaths,
+    removeRootPath,
     rescan,
     start,
     stop,
