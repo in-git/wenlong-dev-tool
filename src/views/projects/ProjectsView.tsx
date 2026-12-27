@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+} from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -25,7 +33,7 @@ import {
   projectLabel,
   type CategoryKey,
 } from "../../kinds";
-import type { LogLine, Project } from "../../types";
+import type { LogLine, Project, RunState } from "../../types";
 import Tip from "../../components/Tip";
 import FolderDetail from "./components/FolderDetail";
 import ProjectCard from "./components/ProjectCard";
@@ -37,6 +45,12 @@ import ConfirmDialog from "./components/ConfirmDialog";
 import { isActive, useProjects } from "./hooks/useProjects";
 
 let lastToast = { text: "", at: 0 };
+const EMPTY_LOGS: LogLine[] = [];
+
+type CardHandlers = Omit<
+  ComponentProps<typeof ProjectCard>,
+  "project" | "run" | "logs" | "dragHandle"
+>;
 
 export default function ProjectsView() {
   const notify = useCallback((text: string, tone: "ok" | "error" = "ok") => {
@@ -287,12 +301,17 @@ export default function ProjectsView() {
     return result;
   }, [projects, roots]);
 
+  const rank = useCallback(
+    (project: Project) => (isActive(runs[project.id]) ? 0 : 1),
+    [runs],
+  );
+
   const visible = useMemo(() => {
     let list = projects;
     if (selectedRoot) list = list.filter((project) => pathUnder(project.path, selectedRoot));
     if (category !== "all") list = list.filter((project) => matchCategory(project, category));
-    return list;
-  }, [projects, selectedRoot, category]);
+    return [...list].sort((a, b) => rank(a) - rank(b));
+  }, [projects, selectedRoot, category, rank]);
 
   const visibleIds = useMemo(() => visible.map((project) => project.id), [visible]);
 
@@ -307,9 +326,10 @@ export default function ProjectsView() {
       const oldIndex = visibleIds.indexOf(String(active.id));
       const newIndex = visibleIds.indexOf(String(over.id));
       if (oldIndex < 0 || newIndex < 0) return;
+      if (rank(visible[oldIndex]) !== rank(visible[newIndex])) return;
       void reorder(arrayMove(visibleIds, oldIndex, newIndex));
     },
-    [visibleIds, reorder],
+    [visible, visibleIds, rank, reorder],
   );
 
   const selectedFolderGroup = useMemo(() => {
@@ -326,24 +346,20 @@ export default function ProjectsView() {
     ? folderName(selectedRoot)
     : (CATEGORY_META.find((meta) => meta.key === category)?.label ?? "全部项目");
 
-  const renderProjectCard = (project: Project, dragHandle?: ReactNode) => (
-    <ProjectCard
-      key={project.id}
-      project={project}
-      dragHandle={dragHandle}
-      run={runs[project.id]}
-      logs={logs[project.id] ?? []}
-      onSelect={setSelected}
-      onStart={(id) => void start(id)}
-      onStop={(id) => void stop(id)}
-      onRestart={(id) => void restart(id)}
-      onRemove={requestRemove}
-      onOpenLink={(project) => void openLink(project)}
-      onReveal={(project) => void openInExplorer(project.path)}
-      onCopyPath={(project) => void copyPath(project)}
-      onShowQr={(project) => setQrProject(project)}
-      onRunScript={(id, command, port) => void runScript(id, command, port)}
-    />
+  const cardHandlers = useMemo<CardHandlers>(
+    () => ({
+      onSelect: setSelected,
+      onStart: (id) => void start(id),
+      onStop: (id) => void stop(id),
+      onRestart: (id) => void restart(id),
+      onRemove: requestRemove,
+      onOpenLink: (project) => void openLink(project),
+      onReveal: (project) => void openInExplorer(project.path),
+      onCopyPath: copyPath,
+      onShowQr: (project) => setQrProject(project),
+      onRunScript: (id, command, port) => void runScript(id, command, port),
+    }),
+    [start, stop, restart, requestRemove, openLink, copyPath, runScript],
   );
 
   return (
@@ -447,9 +463,14 @@ export default function ProjectsView() {
               <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
                 <div className="grid">
                   {visible.map((project) => (
-                    <SortableItem key={project.id} id={project.id}>
-                      {(handle) => renderProjectCard(project, handle)}
-                    </SortableItem>
+                    <SortableItem
+                      key={project.id}
+                      id={project.id}
+                      project={project}
+                      run={runs[project.id]}
+                      logs={logs[project.id] ?? EMPTY_LOGS}
+                      handlers={cardHandlers}
+                    />
                   ))}
                 </div>
               </SortableContext>
@@ -473,7 +494,7 @@ export default function ProjectsView() {
           key={selectedProject.id}
           project={selectedProject}
           run={runs[selectedProject.id]}
-          logs={logs[selectedProject.id] ?? []}
+          logs={logs[selectedProject.id] ?? EMPTY_LOGS}
           onClose={() => setSelected(null)}
           onStart={() => void start(selectedProject.id)}
           onRunScript={(command, port) => void runScript(selectedProject.id, command, port)}
@@ -541,12 +562,18 @@ export default function ProjectsView() {
   );
 }
 
-function SortableItem({
+const SortableItem = memo(function SortableItem({
   id,
-  children,
+  project,
+  run,
+  logs,
+  handlers,
 }: {
   id: string;
-  children: (handle: ReactNode) => ReactNode;
+  project: Project;
+  run?: RunState;
+  logs: LogLine[];
+  handlers: CardHandlers;
 }) {
   const {
     attributes,
@@ -564,23 +591,32 @@ function SortableItem({
     opacity: isDragging ? 0.55 : undefined,
   };
 
-  const handle = (
-    <Tip label="拖拽排序" placement="bottom">
-      <button
-        ref={setActivatorNodeRef}
-        className="icon-btn drag-handle"
-        aria-label="拖拽排序"
-        {...attributes}
-        {...listeners}
-      >
-        <GripVertical size={13} />
-      </button>
-    </Tip>
+  const handle = useMemo(
+    () => (
+      <Tip label="拖拽排序" placement="bottom">
+        <button
+          ref={setActivatorNodeRef}
+          className="icon-btn drag-handle"
+          aria-label="拖拽排序"
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical size={13} />
+        </button>
+      </Tip>
+    ),
+    [attributes, listeners, setActivatorNodeRef],
   );
 
   return (
     <div ref={setNodeRef} className="sortable-item" style={style}>
-      {children(handle)}
+      <ProjectCard
+        project={project}
+        run={run}
+        logs={logs}
+        dragHandle={handle}
+        {...handlers}
+      />
     </div>
   );
-}
+});

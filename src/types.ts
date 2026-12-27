@@ -80,6 +80,4 @@ export interface RunState {
   ready?: boolean;
   /** 实际执行的命令 */
   command?: string | null;
-  /** 端口被外部进程占用而推断出的运行中状态 */
-  external?: boolean;
 }

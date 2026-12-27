@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { projectLabel } from "../../../kinds";
 import {
-  listOccupiedProjects,
   listProjects,
   listRoots,
   listRunning,
@@ -35,6 +34,7 @@ export function useProjects(notify: Notify) {
   const logOffsets = useRef<Record<string, { out: number; err: number }>>({});
   const scanState = useRef({ inFlight: false, path: "", at: 0 });
   const projectsRef = useRef<Project[]>([]);
+  const runsRef = useRef<Record<string, RunState>>({});
   const startAt = useRef<Record<string, number>>({});
   const stoppedByUser = useRef<Record<string, boolean>>({});
 
@@ -42,43 +42,9 @@ export function useProjects(notify: Notify) {
     projectsRef.current = projects;
   }, [projects]);
 
-  const syncOccupied = useCallback(async () => {
-    try {
-      const ids = await listOccupiedProjects();
-      const occupied = new Set(ids);
-      setRuns((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const id of occupied) {
-          const current = next[id];
-          if (!current || current.status === "stopped" || current.status === "error") {
-            const project = projectsRef.current.find((item) => item.id === id);
-            next[id] = {
-              status: "running",
-              command: project?.startCommand ?? null,
-              external: true,
-            };
-            changed = true;
-          }
-        }
-        for (const [id, state] of Object.entries(next)) {
-          if (state.external && !occupied.has(id)) {
-            delete next[id];
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    } catch {
-      // 单次探测失败不影响下一轮
-    }
-  }, []);
-
   useEffect(() => {
-    void syncOccupied();
-    const timer = window.setInterval(() => void syncOccupied(), 1200);
-    return () => window.clearInterval(timer);
-  }, [syncOccupied]);
+    runsRef.current = runs;
+  }, [runs]);
 
   useEffect(() => {
     void (async () => {
@@ -156,59 +122,64 @@ export function useProjects(notify: Notify) {
 
   // 日志读取落盘文件：即使软件退出/重启，输出也不会中断
   useEffect(() => {
-    const ids = Object.keys(runs);
-    if (ids.length === 0) return;
     let stopped = false;
+    let polling = false;
 
     const pull = async () => {
-      for (const id of ids) {
-        if (stopped) return;
-        const offset = logOffsets.current[id] ?? { out: 0, err: 0 };
-        try {
-          const chunk = await readProjectLog(id, offset.out, offset.err);
+      if (polling) return;
+      polling = true;
+      try {
+        for (const id of Object.keys(runsRef.current)) {
           if (stopped) return;
-          logOffsets.current[id] = { out: chunk.outOffset, err: chunk.errOffset };
+          const offset = logOffsets.current[id] ?? { out: 0, err: 0 };
+          try {
+            const chunk = await readProjectLog(id, offset.out, offset.err);
+            if (stopped) return;
+            logOffsets.current[id] = { out: chunk.outOffset, err: chunk.errOffset };
 
-          const lines: LogLine[] = [];
-          const ts = Date.now();
-          if (chunk.out) {
-            for (const line of chunk.out.split("\n")) {
-              if (line.trim()) lines.push({ stream: "stdout", line, ts });
+            const lines: LogLine[] = [];
+            const ts = Date.now();
+            if (chunk.out) {
+              for (const line of chunk.out.split("\n")) {
+                if (line.trim()) lines.push({ stream: "stdout", line, ts });
+              }
             }
-          }
-          if (chunk.err) {
-            for (const line of chunk.err.split("\n")) {
-              if (line.trim()) lines.push({ stream: "stderr", line, ts });
+            if (chunk.err) {
+              for (const line of chunk.err.split("\n")) {
+                if (line.trim()) lines.push({ stream: "stderr", line, ts });
+              }
             }
-          }
 
-          if (lines.length > 0 || chunk.truncated) {
-            setLogs((prev) => {
-              const base = chunk.truncated ? [] : prev[id] ?? [];
-              const merged = [...base, ...lines];
-              return {
-                ...prev,
-                [id]: merged.length > 500 ? merged.slice(merged.length - 500) : merged,
-              };
-            });
-          }
+            if (lines.length > 0 || chunk.truncated) {
+              setLogs((prev) => {
+                const base = chunk.truncated ? [] : prev[id] ?? [];
+                const merged = [...base, ...lines];
+                return {
+                  ...prev,
+                  [id]: merged.length > 500 ? merged.slice(merged.length - 500) : merged,
+                };
+              });
+            }
 
-          if (chunk.port) {
-            setProjects((prev) => {
-              const target = prev.find((item) => item.id === id);
-              if (!target || target.port === chunk.port) return prev;
-              return prev.map((item) =>
-                item.id === id ? { ...item, port: chunk.port } : item,
-              );
-            });
-            setRuns((prev) => {
-              const before = prev[id] ?? { status: "running" as const, pid: null };
-              return before.ready ? prev : { ...prev, [id]: { ...before, ready: true } };
-            });
+            if (chunk.port) {
+              setProjects((prev) => {
+                const target = prev.find((item) => item.id === id);
+                if (!target || target.port === chunk.port) return prev;
+                return prev.map((item) =>
+                  item.id === id ? { ...item, port: chunk.port } : item,
+                );
+              });
+              setRuns((prev) => {
+                const before = prev[id] ?? { status: "running" as const, pid: null };
+                return before.ready ? prev : { ...prev, [id]: { ...before, ready: true } };
+              });
+            }
+          } catch {
+            // 单次读取失败不影响下一轮
           }
-        } catch {
-          // 单次读取失败不影响下一轮
         }
+      } finally {
+        polling = false;
       }
     };
 
@@ -218,7 +189,7 @@ export function useProjects(notify: Notify) {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [runs]);
+  }, []);
 
   const addPaths = useCallback(
     async (paths: string[]) => {
@@ -236,7 +207,6 @@ export function useProjects(notify: Notify) {
             const outcome = await scanAndAdd(path);
             setProjects(await listProjects());
             setRoots(await listRoots());
-            void syncOccupied();
             if (outcome.added.length > 0) {
               notify("添加成功");
             } else if (outcome.duplicates.length > 0) {
@@ -253,7 +223,7 @@ export function useProjects(notify: Notify) {
         setScanning(false);
       }
     },
-    [notify, syncOccupied],
+    [notify],
   );
 
   const removeRootPath = useCallback(async (path: string) => {

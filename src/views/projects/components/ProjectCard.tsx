@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { Copy, ExternalLink, FolderOpen, Loader2, Play, QrCode, RotateCw, Square, Trash2 } from "lucide-react";
 import { formatTime, kindMeta, projectLabel, shortPath } from "../../../kinds";
 import type { LogLine, Project, RunState } from "../../../types";
@@ -23,7 +23,7 @@ interface Props {
   dragHandle?: ReactNode;
 }
 
-export default function ProjectCard({
+function ProjectCard({
   project,
   run,
   logs,
@@ -214,6 +214,8 @@ export default function ProjectCard({
     </article>
   );
 }
+
+export default memo(ProjectCard);
 
 function formatDuration(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));

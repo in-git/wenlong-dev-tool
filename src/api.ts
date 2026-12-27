@@ -8,8 +8,6 @@ export const listProjects = () => invoke<Project[]>("list_projects");
 
 export const listRoots = () => invoke<string[]>("list_roots");
 
-export const listOccupiedProjects = () => invoke<string[]>("list_occupied_projects");
-
 export const removeRoot = (path: string) => invoke<string[]>("remove_root", { path });
 
 export const reorderProjects = (ids: string[]) =>

@@ -779,31 +779,8 @@ fn deps_marker_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
 }
 
 fn port_in_use(port: u16) -> bool {
-    if std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
         || std::net::TcpListener::bind(("0.0.0.0", port)).is_err()
-    {
-        return true;
-    }
-    let Ok(probe) = std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) else {
-        return false;
-    };
-    drop(probe);
-    std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, port)).is_err()
-}
-
-#[tauri::command]
-fn list_occupied_projects(state: State<'_, AppState>) -> Vec<String> {
-    state
-        .projects
-        .lock()
-        .map(|projects| {
-            projects
-                .iter()
-                .filter(|project| project.port.is_some_and(port_in_use))
-                .map(|project| project.id.clone())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// 在 10000-60000 内随机挑选可用端口，指定前先探测，最多连续检查 3 次
@@ -1168,7 +1145,6 @@ pub fn run() {
             rescan_projects,
             list_projects,
             list_roots,
-            list_occupied_projects,
             remove_root,
             reorder_projects,
             list_running,
