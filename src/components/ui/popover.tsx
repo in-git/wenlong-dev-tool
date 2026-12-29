@@ -22,7 +22,10 @@ function PopoverContent({
         data-slot="popover-content"
         align={align}
         sideOffset={sideOffset}
-        className={cn("popover-content", className)}
+        className={cn(
+          "z-[120] w-[248px] animate-fade-in rounded-[10px] border-[0.5px] border-line bg-surface p-[10px_12px] text-[12px] text-ink shadow-lift",
+          className,
+        )}
         {...props}
       />
     </PopoverPrimitive.Portal>

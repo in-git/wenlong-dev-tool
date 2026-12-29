@@ -393,13 +393,17 @@ export default function ProjectsView() {
         />
       ) : null}
 
-      <main className={`content${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
-        <div className="action-bar">
-          <div className="action-left">
+      <main
+        className={`group/main flex min-w-0 flex-1 flex-col${
+          sidebarCollapsed ? " is-sidebar-collapsed" : ""
+        }`}
+      >
+        <div className="flex items-center justify-between gap-3 px-6 pb-3 pt-4">
+          <div className="flex items-center gap-3">
             {sidebarCollapsed ? (
               <Tip label="展开侧边栏" placement="bottom">
                 <button
-                  className="btn btn-secondary btn-icon"
+                  className="inline-flex size-7 items-center justify-center rounded-[7px] border border-line-strong bg-surface text-ink transition-[background,filter] duration-[120ms] enabled:hover:bg-hover disabled:opacity-45"
                   onClick={() => setSidebarCollapsed(false)}
                   aria-label="展开侧边栏"
                 >
@@ -407,13 +411,17 @@ export default function ProjectsView() {
                 </button>
               </Tip>
             ) : null}
-            <div className="category-tabs">
+            <div className="flex items-center gap-[2px] rounded-[8px] bg-pill p-[2px]">
               {CATEGORY_META.filter(
                 (meta) => meta.key === "all" || categoryCounts[meta.key] > 0,
               ).map((meta) => (
                 <button
                   key={meta.key}
-                  className={`category-tab${category === meta.key ? " active" : ""}`}
+                  className={`h-6 whitespace-nowrap rounded-[6px] border-0 bg-transparent px-[9px] text-[11.5px] font-medium transition-[background,color,box-shadow] duration-[120ms] hover:text-ink ${
+                    category === meta.key
+                      ? "bg-surface text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                      : "text-ink-2"
+                  }`}
                   onClick={() => setCategory(meta.key)}
                 >
                   {meta.label}
@@ -421,11 +429,11 @@ export default function ProjectsView() {
               ))}
             </div>
           </div>
-          <div className="action-buttons">
+          <div className="flex items-center gap-[6px]">
             {!allStarted ? (
               <Tip label="一键启动" placement="bottom">
                 <button
-                  className="btn btn-secondary btn-icon"
+                  className="inline-flex size-7 items-center justify-center rounded-[7px] border border-line-strong bg-surface text-ink transition-[background,filter] duration-[120ms] enabled:hover:bg-hover disabled:opacity-45"
                   onClick={() => void startAll()}
                   disabled={projects.length === 0}
                   aria-label="一键启动"
@@ -436,7 +444,7 @@ export default function ProjectsView() {
             ) : null}
             <Tip label="一键结束" placement="bottom">
               <button
-                className="btn btn-secondary btn-icon"
+                className="inline-flex size-7 items-center justify-center rounded-[7px] border border-line-strong bg-surface text-ink transition-[background,filter] duration-[120ms] enabled:hover:bg-hover disabled:opacity-45"
                 onClick={() => void stopAll()}
                 disabled={counts.running === 0}
                 aria-label="一键结束"
@@ -446,7 +454,7 @@ export default function ProjectsView() {
             </Tip>
             <Tip label="重新扫描" placement="bottom">
               <button
-                className="btn btn-secondary btn-icon"
+                className="inline-flex size-7 items-center justify-center rounded-[7px] border border-line-strong bg-surface text-ink transition-[background,filter] duration-[120ms] enabled:hover:bg-hover disabled:opacity-45"
                 onClick={performRescan}
                 disabled={projects.length === 0}
                 aria-label="重新扫描"
@@ -456,7 +464,7 @@ export default function ProjectsView() {
             </Tip>
             <Tip label="添加文件夹" placement="bottom">
               <button
-                className="btn btn-primary btn-icon"
+                className="inline-flex size-7 items-center justify-center rounded-[7px] border border-transparent bg-accent text-white shadow-[0_1px_2px_rgba(0,0,0,0.14)] transition-[background,filter] duration-[120ms] enabled:hover:brightness-106 enabled:active:brightness-94 disabled:opacity-45"
                 onClick={() => void pickFolder()}
                 aria-label="添加文件夹"
               >
@@ -466,11 +474,11 @@ export default function ProjectsView() {
           </div>
         </div>
 
-        <section className="content-scroll">
+        <section className="flex-1 overflow-y-auto px-6 pb-7 pt-[2px]">
           {projects.length === 0 ? (
             <EmptyState onPick={() => void pickFolder()} />
           ) : visible.length === 0 ? (
-            <div className="filter-empty">该分类下暂无项目</div>
+            <div className="py-20 text-center text-[13px] text-ink-3">该分类下暂无项目</div>
           ) : (
             <DndContext
               sensors={sensors}
@@ -478,7 +486,7 @@ export default function ProjectsView() {
               onDragEnd={handleDragEnd}
             >
               <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
-                <div className="grid">
+                <div className="grid grid-cols-2 items-start gap-[10px] max-[820px]:grid-cols-1">
                   {visible.map((project) => (
                     <SortableItem
                       key={project.id}
@@ -497,7 +505,10 @@ export default function ProjectsView() {
       </main>
 
       {selectedFolderGroup ? (
-        <div className="drawer-backdrop" onClick={() => setSelectedFolder(null)} />
+        <div
+          className="fixed inset-x-0 bottom-0 top-[38px] z-[24]"
+          onClick={() => setSelectedFolder(null)}
+        />
       ) : null}
 
       {selectedProject ? (
@@ -559,12 +570,14 @@ export default function ProjectsView() {
         onConfirm={() => void confirmRemoveRoot()}
       />
 
-      {dragActive ? <div className="drop-overlay" /> : null}
+      {dragActive ? (
+        <div className="pointer-events-none fixed inset-[10px] z-50 animate-fade-in rounded-[10px] border-2 border-dashed border-accent bg-accent-soft" />
+      ) : null}
 
       {scanning ? (
-        <div className="scan-overlay">
-          <div className="scan-card">
-            <Loader2 size={18} className="spin" />
+        <div className="fixed inset-0 z-[55] grid place-items-center bg-[rgba(10,10,12,0.14)] backdrop-blur-[2px]">
+          <div className="flex items-center gap-[10px] rounded-[12px] border border-line bg-surface px-[18px] py-[13px] text-[12.5px] text-ink shadow-lift [&>svg]:text-accent">
+            <Loader2 size={18} className="animate-spin" />
             <span>正在扫描项目…</span>
           </div>
         </div>
@@ -607,7 +620,7 @@ const SortableItem = memo(function SortableItem({
       <Tip label="拖拽排序" placement="bottom">
         <button
           ref={setActivatorNodeRef}
-          className="icon-btn drag-handle"
+          className="grid size-7 cursor-grab place-items-center rounded-[7px] bg-transparent text-ink-3 transition-colors duration-[120ms] hover:text-ink-2 active:cursor-grabbing"
           aria-label="拖拽排序"
           {...attributes}
           {...listeners}
@@ -620,7 +633,7 @@ const SortableItem = memo(function SortableItem({
   );
 
   return (
-    <div ref={setNodeRef} className="sortable-item" style={style}>
+    <div ref={setNodeRef} className="min-w-0" style={style}>
       <ProjectCard
         project={project}
         run={run}

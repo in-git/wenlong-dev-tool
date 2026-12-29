@@ -16,7 +16,10 @@ function TooltipContent({
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}
-        className={cn("tip", className)}
+        className={cn(
+          "z-[200] animate-fade-in select-none rounded-[6px] border-[0.5px] border-line bg-surface px-2 py-[5px] text-[11px] leading-[1.3] text-ink shadow-lift",
+          className,
+        )}
         {...props}
       />
     </TooltipPrimitive.Portal>

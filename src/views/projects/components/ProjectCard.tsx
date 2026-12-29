@@ -59,6 +59,7 @@ function ProjectCard({
   const running = status === "running";
   const pending = status === "starting" || status === "installing" || status === "stopping";
   const failed = status === "error";
+  const stopped = status === "stopped";
   const link = useProjectUrl(project.port);
   const shareUrl = useProjectShareUrl(project.port);
 
@@ -88,31 +89,45 @@ function ProjectCard({
   const duration = running && startedAt ? formatDuration(now - startedAt) : null;
   const command = run?.command || project.startCommand;
 
+  const footBtn =
+    "grid size-7 shrink-0 place-items-center rounded-[8px] border-0 bg-transparent p-0 text-ink-2 transition-[background,color,filter] duration-[120ms] hover:bg-hover hover:text-ink disabled:opacity-50";
+  const copyBtn =
+    "grid size-[18px] shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 opacity-65 transition-[background,color,opacity] duration-[120ms] hover:bg-pill hover:text-accent hover:opacity-100";
+
   return (
     <article
-      className={`card${active ? " is-running" : ""}`}
+      className={`flex flex-col overflow-hidden rounded-[12px] border bg-surface p-0 ${
+        active
+          ? "border-[rgba(52,199,89,0.32)] shadow-card"
+          : stopped
+            ? "border-line shadow-none hover:border-line-strong"
+            : "border-line shadow-card"
+      }`}
       data-status={status}
       onClick={() => onSelect(project.id)}
     >
-      <div className="card-head">
+      <div className="flex min-w-0 items-center gap-2 px-[10px] py-2">
         <Popover>
           <PopoverTrigger asChild>
             <button
-              className="card-info-btn"
+              className="grid size-6 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink"
               aria-label="项目信息"
               onClick={(e) => e.stopPropagation()}
             >
               <Info size={15} />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="card-popover">
-            <div className="card-popover-title">
-              <span className="tile" style={{ background: meta.color }}>
+          <PopoverContent align="start">
+            <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
+              <span
+                className="grid size-5 shrink-0 place-items-center rounded-[5px] text-[10px] font-bold text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.28)]"
+                style={{ background: meta.color }}
+              >
                 {meta.mark}
               </span>
-              <span className="card-popover-name">{projectLabel(project)}</span>
+              <span className="min-w-0 truncate">{projectLabel(project)}</span>
             </div>
-            <div className="card-popover-grid">
+            <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px] [&>span:nth-child(odd)]:text-ink-3">
               <span>类型</span>
               <span>{meta.label}</span>
               {project.framework ? (
@@ -124,7 +139,7 @@ function ProjectCard({
               {project.port ? (
                 <>
                   <span>端口</span>
-                  <span className="card-popover-mono">:{project.port}</span>
+                  <span className="font-mono text-accent">:{project.port}</span>
                 </>
               ) : null}
               {project.version ? (
@@ -140,11 +155,11 @@ function ProjectCard({
                 </>
               ) : null}
             </div>
-            <div className="card-popover-path">
+            <div className="mt-2 flex items-start gap-1 border-t border-line pt-2 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:break-all [&>span]:font-mono [&>span]:text-[11px] [&>span]:text-ink-2 [&>span]:select-text">
               <span>{project.path}</span>
               <Tip label="复制路径" placement="bottom">
                 <button
-                  className="copy-btn"
+                  className={copyBtn}
                   onClick={(e) => {
                     e.stopPropagation();
                     onCopyPath(project);
@@ -156,33 +171,57 @@ function ProjectCard({
             </div>
           </PopoverContent>
         </Popover>
-        <div className="tile" style={{ background: meta.color }}>
+        <div
+          className={`grid size-[38px] shrink-0 place-items-center rounded-[10px] text-[12.5px] font-bold tracking-[-0.02em] text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.28)] ${
+            stopped ? "opacity-75 grayscale" : ""
+          }`}
+          style={{ background: meta.color }}
+        >
           {meta.mark}
         </div>
-        <h3 title={project.name}>{projectLabel(project)}</h3>
+        <h3
+          className={`min-w-0 flex-1 truncate text-[14px] font-semibold tracking-[-0.01em] ${
+            stopped ? "text-ink-2" : "text-ink"
+          }`}
+          title={project.name}
+        >
+          {projectLabel(project)}
+        </h3>
         <StatusIcon status={status} exitCode={run?.exitCode} />
-        <div className="card-drag" onClick={(event) => event.stopPropagation()}>
+        <div className="-mr-1 flex shrink-0" onClick={(event) => event.stopPropagation()}>
           {dragHandle}
         </div>
       </div>
 
-      <div className="card-screen">
+      <div
+        className={`mx-2 flex h-[190px] flex-col overflow-hidden rounded-[10px] bg-screen transition-[height] duration-150 group-[.is-sidebar-collapsed]/main:h-[300px] ${
+          stopped ? "bg-[linear-gradient(155deg,#1c1e22,#0f1013)]" : ""
+        }`}
+      >
         {running ? (
           <>
-            <div className="screen-bar">
-              <span className="screen-dot" />
-              <span className="screen-state">{STATUS_META[status].label}</span>
-              <span className="screen-cmd" title={`cmd /C ${command}`}>
+            <div className="flex h-7 shrink-0 items-center gap-2 border-b border-[rgba(255,255,255,0.06)] bg-screen-bar px-3 text-[11.5px] font-medium">
+              <span className="size-[6px] shrink-0 rounded-full bg-[#5be38a]" />
+              <span className="shrink-0 text-[rgba(255,255,255,0.92)]">
+                {STATUS_META[status].label}
+              </span>
+              <span
+                className="min-w-0 flex-1 truncate font-mono text-[11.5px] font-normal text-[rgba(255,255,255,0.55)]"
+                title={`cmd /C ${command}`}
+              >
                 cmd /C {command}
               </span>
               {duration ? (
-                <span className="screen-time" title="运行时长">
+                <span
+                  className="shrink-0 font-mono text-[11.5px] tabular-nums text-[#5be38a]"
+                  title="运行时长"
+                >
                   {duration}
                 </span>
               ) : null}
             </div>
             <div
-              className="screen-logs"
+              className="terminal-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-2 font-mono text-[11.5px] leading-[18px] text-[#e7e9ed] select-text [scrollbar-color:rgba(255,255,255,0.22)_transparent] [scrollbar-width:thin]"
               ref={consoleRef}
               onScroll={(event) => {
                 const el = event.currentTarget;
@@ -190,32 +229,42 @@ function ProjectCard({
               }}
             >
               {logs.map((log, i) => (
-                <div key={`${log.ts}-${i}`} className={`log-line ${log.stream}`}>
-                  <span className="log-time">{formatTime(log.ts)}</span>
-                  <span className="log-text">{log.line}</span>
+                <div key={`${log.ts}-${i}`} className={`flex gap-2 ${log.stream}`}>
+                  <span className="shrink-0 text-[#5c6470]">{formatTime(log.ts)}</span>
+                  <span
+                    className={`min-w-0 truncate ${
+                      log.stream === "stderr" ? "text-[#ff9d97]" : ""
+                    }`}
+                  >
+                    {log.line}
+                  </span>
                 </div>
               ))}
             </div>
           </>
         ) : pending ? (
-          <div className="screen-pending">
-            <Loader2 size={22} className="spin" />
-            <span className="screen-pending-title">{STATUS_META[status].label}…</span>
-            <span className="screen-pending-cmd">cmd /C {command}</span>
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-4 text-[#ffc069]">
+            <Loader2 size={22} className="animate-spin" />
+            <span className="text-[13px] font-medium text-[#e7e9ed]">
+              {STATUS_META[status].label}…
+            </span>
+            <span className="max-w-full truncate font-mono text-[11.5px] text-[#8a909b]">
+              cmd /C {command}
+            </span>
           </div>
         ) : failed ? (
-          <div className="screen-failed">
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-4 text-[#ff6b61]">
             <TriangleAlert size={22} />
-            <span className="screen-failed-title">启动失败</span>
-            <span className="screen-pending-cmd">
+            <span className="text-[13px] font-medium text-[#e7e9ed]">启动失败</span>
+            <span className="max-w-full truncate font-mono text-[11.5px] text-[#8a909b]">
               {run?.exitCode != null ? `退出码 ${run.exitCode}` : `cmd /C ${command}`}
             </span>
           </div>
         ) : (
-          <div className="screen-off">
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-4">
             <Tip label="启动" placement="top">
               <button
-                className="screen-power"
+                className="grid size-[52px] place-items-center rounded-full border border-[rgba(255,255,255,0.18)] bg-[rgba(255,255,255,0.08)] pl-[3px] text-[rgba(255,255,255,0.82)] backdrop-blur-[8px] transition-all duration-150 hover:scale-[1.06] hover:border-transparent hover:bg-accent hover:text-white hover:shadow-[0_6px_20px_rgba(10,132,255,0.38)] active:scale-[0.98]"
                 aria-label="启动"
                 onClick={(event) => {
                   event.stopPropagation();
@@ -225,38 +274,40 @@ function ProjectCard({
                 <Play size={20} fill="currentColor" />
               </button>
             </Tip>
-            <span className="screen-off-text">未开机</span>
+            <span className="text-[12px] font-medium tracking-[0.04em] text-[rgba(255,255,255,0.45)]">
+              未开机
+            </span>
           </div>
         )}
       </div>
 
-      <div className="card-foot" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center gap-1 px-[10px] pb-[10px] pt-[6px]" onClick={(e) => e.stopPropagation()}>
         {busy ? (
-          <button className="foot-btn" disabled>
-            <Loader2 size={14} className="spin" />
+          <button className={footBtn} disabled>
+            <Loader2 size={14} className="animate-spin" />
           </button>
         ) : active ? (
           <>
             <Tip label="停止" placement="top">
-              <button className="foot-btn danger" onClick={() => onStop(project.id)}>
+              <button className={`${footBtn} text-red hover:bg-[rgba(255,59,48,0.12)] hover:text-red`} onClick={() => onStop(project.id)}>
                 <Square size={12} fill="currentColor" />
               </button>
             </Tip>
             <Tip label="重启" placement="top">
-              <button className="foot-btn" onClick={() => onRestart(project.id)}>
+              <button className={footBtn} onClick={() => onRestart(project.id)}>
                 <RotateCw size={14} />
               </button>
             </Tip>
             {project.kind === "node" && project.port ? (
               <Tip label={`打开 ${link}`} placement="top">
-                <button className="foot-btn" onClick={() => onOpenLink(project)}>
+                <button className={footBtn} onClick={() => onOpenLink(project)}>
                   <ExternalLink size={14} />
                 </button>
               </Tip>
             ) : null}
             {shareUrl && status === "running" && run?.ready ? (
               <Tip label="查看链接二维码" placement="top">
-                <button className="foot-btn" onClick={() => onShowQr(project)}>
+                <button className={footBtn} onClick={() => onShowQr(project)}>
                   <QrCode size={14} />
                 </button>
               </Tip>
@@ -264,7 +315,10 @@ function ProjectCard({
           </>
         ) : failed ? (
           <Tip label="重新启动" placement="top">
-            <button className="foot-btn primary" onClick={() => onStart(project.id)}>
+            <button
+              className={`${footBtn} bg-accent text-white hover:bg-accent hover:brightness-106`}
+              onClick={() => onStart(project.id)}
+            >
               <Play size={12} fill="currentColor" />
             </button>
           </Tip>
@@ -272,7 +326,7 @@ function ProjectCard({
 
         {project.scripts.length > 0 ? (
           <select
-            className="foot-select"
+            className="h-7 min-w-0 max-w-[150px] cursor-pointer rounded-[8px] border border-line bg-surface px-2 font-sans text-[11.5px] text-ink-2 outline-none transition-[border-color,box-shadow] duration-[120ms] hover:border-line-strong focus:border-accent focus:shadow-[0_0_0_3px_var(--wl-accent-soft)] disabled:cursor-default disabled:opacity-50"
             value=""
             disabled={busy}
             aria-label="启动脚本"
@@ -293,15 +347,18 @@ function ProjectCard({
           </select>
         ) : null}
 
-        <span className="foot-spacer" />
+        <span className="flex-1" />
 
         <Tip label="打开目录" placement="top">
-          <button className="foot-btn" onClick={() => onReveal(project)}>
+          <button className={`${footBtn} ${stopped ? "text-ink-3" : ""}`} onClick={() => onReveal(project)}>
             <FolderOpen size={14} />
           </button>
         </Tip>
         <Tip label="删除项目" placement="top">
-          <button className="foot-btn danger" onClick={() => onRemove(project)}>
+          <button
+            className={`${footBtn} text-red hover:bg-[rgba(255,59,48,0.12)] hover:text-red`}
+            onClick={() => onRemove(project)}
+          >
             <Trash2 size={13} />
           </button>
         </Tip>

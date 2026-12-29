@@ -395,10 +395,7 @@ fn start_inner(
         .or(port_hint)
         .or(project.port);
     if let Some(port) = desired_port {
-        if port_in_use(port) {
-            process::append_log(app, id, "out", &format!("端口 {port} 已被占用，正在结束占用进程…"));
-            free_port(port)?;
-        }
+        ensure_port_free(app, id, port)?;
     }
 
     if let Some(plan) = dependency_plan(app, &project) {
@@ -445,6 +442,10 @@ fn start_inner(
                 &format!("{error}，仍在尝试启动；若启动失败请检查依赖"),
             ),
         }
+    }
+
+    if let Some(port) = desired_port {
+        ensure_port_free(app, id, port)?;
     }
 
     let mut spawn_target = project.clone();
@@ -769,8 +770,9 @@ fn deps_marker_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
 }
 
 fn port_in_use(port: u16) -> bool {
-    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
-        || std::net::TcpListener::bind(("0.0.0.0", port)).is_err()
+    ["127.0.0.1", "0.0.0.0", "::1", "::"]
+        .iter()
+        .any(|host| std::net::TcpListener::bind((*host, port)).is_err())
 }
 
 #[cfg(windows)]
@@ -832,19 +834,29 @@ fn listening_pids(port: u16) -> Vec<u32> {
         .unwrap_or_default()
 }
 
+fn ensure_port_free(app: &AppHandle, id: &str, port: u16) -> Result<(), String> {
+    if listening_pids(port).is_empty() && !port_in_use(port) {
+        return Ok(());
+    }
+    process::append_log(app, id, "out", &format!("端口 {port} 已被占用，正在结束占用进程…"));
+    free_port(port)
+}
+
 /// 结束监听指定端口的进程，并等待端口释放
 fn free_port(port: u16) -> Result<(), String> {
     let self_pid = std::process::id();
-    for pid in listening_pids(port) {
-        if pid != self_pid {
-            process::kill_tree(pid);
+    for _ in 0..3 {
+        for pid in listening_pids(port) {
+            if pid != self_pid {
+                process::kill_tree(pid);
+            }
         }
-    }
-    for _ in 0..20 {
-        if !port_in_use(port) {
-            return Ok(());
+        for _ in 0..6 {
+            if listening_pids(port).is_empty() && !port_in_use(port) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
     Err(format!("端口 {port} 已被占用，无法结束占用进程"))
 }

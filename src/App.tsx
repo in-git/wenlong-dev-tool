@@ -42,11 +42,11 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app">
+    <div className="flex h-screen flex-col bg-[radial-gradient(1100px_600px_at_75%_-10%,rgba(0,122,255,0.06),transparent_60%),linear-gradient(180deg,var(--wl-bg-2),var(--wl-bg))]">
       <TooltipProvider delayDuration={150} skipDelayDuration={300}>
         <TitleBar />
 
-        <div className="body">
+        <div className="flex min-h-0 flex-1">
           <ProjectsView />
         </div>
 

@@ -34,10 +34,21 @@ export default function StatusIcon({ status, exitCode, placement = "top" }: Prop
 
   return (
     <Tip label={label} placement={placement}>
-      <span className={`pstatus ${meta.tone}`} aria-label={label}>
+      <span
+        className={`inline-flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-150 ${
+          meta.tone === "running"
+            ? "status-ripple relative bg-status-running-bg text-status-running"
+            : meta.tone === "pending"
+              ? "bg-status-pending-bg text-status-pending"
+              : meta.tone === "error"
+                ? "bg-status-error-bg text-red"
+                : "bg-pill text-ink-3"
+        }`}
+        aria-label={label}
+      >
         <Icon
           size={meta.dot ? 8 : 11}
-          className={meta.spin ? "spin" : undefined}
+          className={meta.spin ? "animate-spin" : undefined}
           fill={meta.dot ? "currentColor" : "none"}
           strokeWidth={meta.dot ? 0 : 2.2}
         />
