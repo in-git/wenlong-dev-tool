@@ -9,7 +9,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Folder, FolderPlus, Info, PanelLeftClose, Trash2 } from "lucide-react";
+import { Folder, FolderPlus, Info, PanelLeftClose, Settings, Trash2 } from "lucide-react";
 import Tip from "../../../components/Tip";
 import { folderName, normalizePath } from "../../../kinds";
 
@@ -23,6 +23,7 @@ interface Props {
   onAddFolder: () => void;
   onReorderRoots: (roots: string[]) => void;
   onCollapse: () => void;
+  onOpenSettings: () => void;
 }
 
 export default function ProjectFilters({
@@ -35,6 +36,7 @@ export default function ProjectFilters({
   onAddFolder,
   onReorderRoots,
   onCollapse,
+  onOpenSettings,
 }: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -104,6 +106,15 @@ export default function ProjectFilters({
 
       <div className="mt-auto flex items-center justify-between border-t border-line px-2 pb-[2px] pt-2 text-[11px] text-ink-3">
         <span>版本 0.1.0</span>
+        <Tip label="设置" placement="right">
+          <button
+            className="grid size-6 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink"
+            onClick={onOpenSettings}
+            aria-label="设置"
+          >
+            <Settings size={13} />
+          </button>
+        </Tip>
       </div>
     </aside>
   );

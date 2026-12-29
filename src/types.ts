@@ -74,10 +74,21 @@ export interface LogCursor {
   errOffset: number;
 }
 
+export interface LogPage {
+  out: string;
+  outStart: number;
+  outEnd: number;
+  err: string;
+  errStart: number;
+  errEnd: number;
+  hasMore: boolean;
+}
+
 export interface LogLine {
   stream: "stdout" | "stderr";
   line: string;
   ts: number;
+  seq: number;
 }
 
 export interface RunState {

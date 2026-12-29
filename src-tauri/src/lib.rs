@@ -359,6 +359,18 @@ fn read_projects_logs(
     chunks
 }
 
+#[tauri::command]
+fn read_project_log_page(
+    app: AppHandle,
+    id: String,
+    before_out: Option<u64>,
+    before_err: Option<u64>,
+    max_lines: Option<usize>,
+) -> process::LogPage {
+    let before = before_out.zip(before_err);
+    process::read_log_page(&app, &id, before, max_lines.unwrap_or(120).clamp(1, 500))
+}
+
 fn start_inner(
     app: &AppHandle,
     state: &AppState,
@@ -1084,6 +1096,7 @@ fn open_in_explorer(path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::Builder::new().app_name("Wenlong Toolbox").build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -1165,6 +1178,7 @@ pub fn run() {
             list_running,
             read_project_log,
             read_projects_logs,
+            read_project_log_page,
             start_project,
             stop_project,
             restart_project,

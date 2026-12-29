@@ -5,6 +5,7 @@ import {
   listProjects,
   listRoots,
   listRunning,
+  readProjectLogPage,
   readProjectsLogs,
   removeRoot,
   removeNodeModules,
@@ -25,6 +26,29 @@ export type Notify = (text: string, tone?: "ok" | "error") => void;
 export const isActive = (state?: RunState) =>
   state?.status === "running" || state?.status === "starting" || state?.status === "stopping";
 
+const LOG_PAGE_LINES = 120;
+const LOG_MAX_LINES = 6000;
+let logSeq = 0;
+
+interface LogCursorState {
+  out: number;
+  err: number;
+  startOut: number;
+  startErr: number;
+  hasMore: boolean;
+}
+
+function parseLogLines(out: string, err: string, ts: number): LogLine[] {
+  const lines: LogLine[] = [];
+  for (const line of out.split("\n")) {
+    if (line.trim()) lines.push({ stream: "stdout", line, ts, seq: ++logSeq });
+  }
+  for (const line of err.split("\n")) {
+    if (line.trim()) lines.push({ stream: "stderr", line, ts, seq: ++logSeq });
+  }
+  return lines;
+}
+
 export function useProjects(notify: Notify) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [roots, setRoots] = useState<string[]>([]);
@@ -32,12 +56,15 @@ export function useProjects(notify: Notify) {
   const [logs, setLogs] = useState<Record<string, LogLine[]>>({});
   const [scanning, setScanning] = useState(false);
 
-  const logOffsets = useRef<Record<string, { out: number; err: number }>>({});
+  const logOffsets = useRef<Record<string, LogCursorState>>({});
+  const logTailState = useRef<Record<string, "loading" | "ready">>({});
+  const loadingHistory = useRef<Set<string>>(new Set());
   const scanState = useRef({ inFlight: false, path: "", at: 0 });
   const projectsRef = useRef<Project[]>([]);
   const runsRef = useRef<Record<string, RunState>>({});
   const startAt = useRef<Record<string, number>>({});
   const stoppedByUser = useRef<Record<string, boolean>>({});
+  const startQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     projectsRef.current = projects;
@@ -121,7 +148,57 @@ export function useProjects(notify: Notify) {
     };
   }, [notify]);
 
-  // 日志读取落盘文件：即使软件退出/重启，输出也不会中断
+  const loadTail = useCallback(async (id: string) => {
+    try {
+      const page = await readProjectLogPage(id, null, null, LOG_PAGE_LINES);
+      logOffsets.current[id] = {
+        out: page.outEnd,
+        err: page.errEnd,
+        startOut: page.outStart,
+        startErr: page.errStart,
+        hasMore: page.hasMore,
+      };
+      const lines = parseLogLines(page.out, page.err, Date.now());
+      if (lines.length > 0) {
+        setLogs((prev) => ({ ...prev, [id]: lines }));
+      }
+    } finally {
+      logTailState.current[id] = "ready";
+    }
+  }, []);
+
+  const loadMoreLogs = useCallback(async (id: string): Promise<number> => {
+    const cursor = logOffsets.current[id];
+    if (!cursor?.hasMore || loadingHistory.current.has(id)) return 0;
+    loadingHistory.current.add(id);
+    try {
+      const page = await readProjectLogPage(
+        id,
+        cursor.startOut,
+        cursor.startErr,
+        LOG_PAGE_LINES,
+      );
+      const current = logOffsets.current[id];
+      if (!current) return 0;
+      logOffsets.current[id] = {
+        ...current,
+        startOut: page.outStart,
+        startErr: page.errStart,
+        hasMore: page.hasMore,
+      };
+      const lines = parseLogLines(page.out, page.err, Date.now());
+      if (lines.length > 0) {
+        setLogs((prev) => ({ ...prev, [id]: [...lines, ...(prev[id] ?? [])] }));
+      }
+      return lines.length;
+    } catch {
+      return 0;
+    } finally {
+      loadingHistory.current.delete(id);
+    }
+  }, []);
+
+  // 日志读取落盘文件：初始只加载最后一页，向上滚动时按需加载更早内容
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
@@ -130,9 +207,16 @@ export function useProjects(notify: Notify) {
 
     const pull = async () => {
       if (inFlight || stopped || document.hidden) return;
-      const ids = Object.keys(runsRef.current);
+      const allIds = Object.keys(runsRef.current);
+      for (const id of allIds) {
+        if (!logTailState.current[id]) {
+          logTailState.current[id] = "loading";
+          void loadTail(id);
+        }
+      }
+      const ids = allIds.filter((id) => logTailState.current[id] === "ready");
       if (ids.length === 0) {
-        delay = 2000;
+        delay = 300;
         schedule();
         return;
       }
@@ -146,28 +230,24 @@ export function useProjects(notify: Notify) {
         const chunks = await readProjectsLogs(entries);
         if (stopped) return;
         const updates: Record<string, LogLine[]> = {};
-        const resets = new Set<string>();
         const ports: { id: string; port: number }[] = [];
         const ts = Date.now();
         let gotLines = false;
 
         for (const chunk of chunks) {
-          logOffsets.current[chunk.id] = {
-            out: chunk.outOffset,
-            err: chunk.errOffset,
-          };
-          if (chunk.truncated) resets.add(chunk.id);
-          const lines: LogLine[] = [];
-          if (chunk.out) {
-            for (const line of chunk.out.split("\n")) {
-              if (line.trim()) lines.push({ stream: "stdout", line, ts });
-            }
+          if (chunk.truncated) {
+            void loadTail(chunk.id);
+            continue;
           }
-          if (chunk.err) {
-            for (const line of chunk.err.split("\n")) {
-              if (line.trim()) lines.push({ stream: "stderr", line, ts });
-            }
+          const cursor = logOffsets.current[chunk.id];
+          if (cursor) {
+            logOffsets.current[chunk.id] = {
+              ...cursor,
+              out: chunk.outOffset,
+              err: chunk.errOffset,
+            };
           }
+          const lines = parseLogLines(chunk.out, chunk.err, ts);
           if (lines.length > 0) {
             gotLines = true;
             updates[chunk.id] = lines;
@@ -175,13 +255,12 @@ export function useProjects(notify: Notify) {
           if (chunk.port) ports.push({ id: chunk.id, port: chunk.port });
         }
 
-        if (gotLines || resets.size > 0) {
+        if (gotLines) {
           setLogs((prev) => {
             const next = { ...prev };
-            for (const id of new Set([...Object.keys(updates), ...resets])) {
-              const base = resets.has(id) ? [] : prev[id] ?? [];
-              const merged = [...base, ...(updates[id] ?? [])];
-              next[id] = merged.length > 500 ? merged.slice(merged.length - 500) : merged;
+            for (const [id, lines] of Object.entries(updates)) {
+              const merged = [...(prev[id] ?? []), ...lines];
+              next[id] = merged.length > LOG_MAX_LINES ? merged.slice(merged.length - LOG_MAX_LINES) : merged;
             }
             return next;
           });
@@ -248,7 +327,7 @@ export function useProjects(notify: Notify) {
       document.removeEventListener("visibilitychange", onVisibility);
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, []);
+  }, [loadTail]);
 
   const addPaths = useCallback(
     async (paths: string[]) => {
@@ -300,7 +379,10 @@ export function useProjects(notify: Notify) {
       for (const id of ids) delete next[id];
       return next;
     });
-    for (const id of ids) delete logOffsets.current[id];
+    for (const id of ids) {
+      delete logOffsets.current[id];
+      delete logTailState.current[id];
+    }
     return ids;
   }, []);
 
@@ -409,13 +491,30 @@ export function useProjects(notify: Notify) {
     [runs, start, restart],
   );
 
-  const startAll = useCallback(async () => {
+  const startMany = useCallback(
+    (ids: string[]) => {
+      startQueue.current = startQueue.current
+        .then(async () => {
+          for (const id of ids) {
+            const status = runsRef.current[id]?.status ?? "stopped";
+            if (status === "stopped" || status === "error") {
+              await start(id);
+            }
+          }
+        })
+        .catch(() => {});
+      return startQueue.current;
+    },
+    [start],
+  );
+
+  const startAll = useCallback(() => {
     const targets = projects.filter((project) => {
       const status = runs[project.id]?.status ?? "stopped";
       return status === "stopped" || status === "error";
     });
-    await Promise.all(targets.map((project) => start(project.id)));
-  }, [projects, runs, start]);
+    return startMany(targets.map((project) => project.id));
+  }, [projects, runs, startMany]);
 
   const stopAll = useCallback(async () => {
     const targets = projects.filter((project) => {
@@ -499,6 +598,7 @@ export function useProjects(notify: Notify) {
       return next;
     });
     delete logOffsets.current[id];
+    delete logTailState.current[id];
   }, []);
 
   const setAlias = useCallback(async (id: string, alias: string | null) => {
@@ -510,6 +610,15 @@ export function useProjects(notify: Notify) {
 
   const clearLogs = useCallback((id: string) => {
     setLogs((prev) => ({ ...prev, [id]: [] }));
+    const cursor = logOffsets.current[id];
+    if (cursor) {
+      logOffsets.current[id] = {
+        ...cursor,
+        startOut: cursor.out,
+        startErr: cursor.err,
+        hasMore: false,
+      };
+    }
   }, []);
 
   const cleanNodeModules = useCallback(async (id: string) => {
@@ -521,6 +630,7 @@ export function useProjects(notify: Notify) {
     roots,
     runs,
     logs,
+    loadMoreLogs,
     scanning,
     addPaths,
     removeRootPath,
@@ -529,6 +639,7 @@ export function useProjects(notify: Notify) {
     stop,
     restart,
     runScript,
+    startMany,
     startAll,
     stopAll,
     reorder,

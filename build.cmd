@@ -10,8 +10,11 @@ set "OUTDIR=%~dp0release"
 if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 del /q "%OUTDIR%\*.msi" 2>nul
 del /q "%OUTDIR%\*-setup.exe" 2>nul
-copy /y "src-tauri\target\release\bundle\msi\*.msi" "%OUTDIR%\" >nul
-copy /y "src-tauri\target\release\bundle\nsis\*-setup.exe" "%OUTDIR%\" >nul
+set "BUNDLE=%CARGO_TARGET_DIR%"
+if not defined BUNDLE set "BUNDLE=D:\data\wenlong-toolbox-target"
+set "BUNDLE=%BUNDLE%\release\bundle"
+copy /y "%BUNDLE%\msi\*.msi" "%OUTDIR%\" >nul
+copy /y "%BUNDLE%\nsis\*-setup.exe" "%OUTDIR%\" >nul
 if errorlevel 1 goto fail
 
 echo.

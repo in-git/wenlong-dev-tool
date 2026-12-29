@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, ExternalLink, Info, Loader2, Play, Trash2, X } from "lucide-react";
 import { formatTime, kindMeta, projectLabel } from "../../../kinds";
 import type { LogLine, Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
 import StatusIcon from "../../../components/StatusIcon";
 import { useProjectUrl } from "../hooks/useProjectUrl";
+import { useLogScroll } from "../hooks/useLogScroll";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +25,7 @@ interface Props {
   onReveal: () => void;
   onClearLogs: () => void;
   onCopyLogs: () => void;
+  onLoadMoreLogs: () => Promise<number>;
   onCleanModules: () => Promise<void>;
   onSetAlias: (alias: string | null) => Promise<void>;
   onRemove: () => void;
@@ -47,6 +49,7 @@ export default function ProjectDetail({
   onReveal,
   onClearLogs,
   onCopyLogs,
+  onLoadMoreLogs,
   onCleanModules,
   onSetAlias,
   onRemove,
@@ -63,17 +66,11 @@ export default function ProjectDetail({
   const [cleaning, setCleaning] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [aliasDraft, setAliasDraft] = useState(project.alias ?? "");
-  const termRef = useRef<HTMLDivElement>(null);
+  const { ref: termRef, onScroll } = useLogScroll(logs, autoScroll, onLoadMoreLogs);
 
   useEffect(() => {
     setAliasDraft(project.alias ?? "");
   }, [project.id, project.alias]);
-
-  useEffect(() => {
-    const el = termRef.current;
-    if (!el || logs.length === 0 || !autoScroll) return;
-    el.scrollTop = el.scrollHeight;
-  }, [logs, autoScroll]);
 
   const commitAlias = () => {
     const trimmed = aliasDraft.trim();
@@ -232,14 +229,15 @@ export default function ProjectDetail({
             <div
               className="terminal-scroll min-h-0 flex-1 overflow-auto px-[14px] py-2 font-mono text-[12px] leading-[1.55] text-[#e3e3e6] select-text"
               ref={termRef}
+              onScroll={onScroll}
             >
               {logs.length === 0 ? (
                 <div className="px-[2px] py-3 text-[#6e6e73]">
                   暂无输出，启动项目后显示运行日志
                 </div>
               ) : (
-                logs.map((log, i) => (
-                  <div key={`${log.ts}-${i}`} className={`flex h-[18px] items-center gap-2 ${log.stream}`}>
+                logs.map((log) => (
+                  <div key={log.seq} className={`flex h-[18px] items-center gap-2 ${log.stream}`}>
                     <span className="shrink-0 tabular-nums text-[#5c5c61]">
                       {formatTime(log.ts)}
                     </span>

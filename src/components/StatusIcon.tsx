@@ -37,7 +37,7 @@ export default function StatusIcon({ status, exitCode, placement = "top" }: Prop
       <span
         className={`inline-flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-150 ${
           meta.tone === "running"
-            ? "status-ripple relative bg-status-running-bg text-status-running"
+            ? "status-breath bg-status-running-bg text-status-running"
             : meta.tone === "pending"
               ? "bg-status-pending-bg text-status-pending"
               : meta.tone === "error"

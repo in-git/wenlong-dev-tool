@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AddOutcome, LogCursor, Project, ProjectLogChunk, RunningInfo } from "./types";
+import type {
+  AddOutcome,
+  LogCursor,
+  LogPage,
+  Project,
+  ProjectLogChunk,
+  RunningInfo,
+} from "./types";
 
 export const scanAndAdd = (path: string) =>
   invoke<AddOutcome>("scan_and_add", { path });
@@ -40,12 +47,31 @@ export const listRunning = () => invoke<RunningInfo[]>("list_running");
 export const readProjectsLogs = (entries: LogCursor[]) =>
   invoke<ProjectLogChunk[]>("read_projects_logs", { entries });
 
+export const readProjectLogPage = (
+  id: string,
+  beforeOut: number | null,
+  beforeErr: number | null,
+  maxLines = 120,
+) =>
+  invoke<LogPage>("read_project_log_page", {
+    id,
+    beforeOut,
+    beforeErr,
+    maxLines,
+  });
+
 export const openInExplorer = (path: string) =>
   invoke<void>("open_in_explorer", { path });
 
 export const hideMainWindow = () => invoke<void>("hide_main_window");
 
 export const quitApp = () => invoke<void>("quit_app");
+
+export const isAutostartEnabled = () =>
+  invoke<boolean>("plugin:autostart|is_enabled");
+
+export const setAutostart = (enabled: boolean) =>
+  invoke<void>(enabled ? "plugin:autostart|enable" : "plugin:autostart|disable");
 
 let lanAddressPromise: Promise<string | null> | null = null;
 

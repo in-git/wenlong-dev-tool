@@ -64,6 +64,18 @@ pub struct ProjectLogChunk {
     pub truncated: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogPage {
+    pub out: String,
+    pub out_start: u64,
+    pub out_end: u64,
+    pub err: String,
+    pub err_start: u64,
+    pub err_end: u64,
+    pub has_more: bool,
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -332,6 +344,115 @@ pub fn read_logs_batch(app: &AppHandle, cursors: &[LogCursor]) -> Vec<ProjectLog
             }
         })
         .collect()
+}
+
+/// 从 end 向前读取最多 max_lines 个完整行，返回文本及该段的起止偏移
+fn read_window(path: &Path, end: u64, max_lines: usize) -> (String, u64, u64, bool) {
+    let Ok(mut file) = fs::File::open(path) else {
+        return (String::new(), 0, 0, false);
+    };
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let mut end = end.min(len);
+    if end == 0 {
+        return (String::new(), 0, 0, false);
+    }
+    if end < len {
+        let mut last = [0u8; 1];
+        if file.seek(SeekFrom::Start(end - 1)).is_ok()
+            && file.read_exact(&mut last).is_ok()
+            && last[0] != b'\n'
+        {
+            let mut pos = end;
+            loop {
+                let probe = 4096.min(pos);
+                let from = pos - probe;
+                if file.seek(SeekFrom::Start(from)).is_err() {
+                    return (String::new(), 0, 0, false);
+                }
+                let mut buf = vec![0u8; probe as usize];
+                if file.read_exact(&mut buf).is_err() {
+                    return (String::new(), 0, 0, false);
+                }
+                if let Some(idx) = buf.iter().rposition(|&byte| byte == b'\n') {
+                    end = from + idx as u64 + 1;
+                    break;
+                }
+                pos = from;
+                if pos == 0 {
+                    return (String::new(), 0, 0, false);
+                }
+            }
+        }
+    }
+
+    let mut cursor = end;
+    let mut lines = 0usize;
+    let mut start = 0u64;
+    const STEP: u64 = 8192;
+    while cursor > 0 {
+        let step = STEP.min(cursor);
+        let from = cursor - step;
+        if file.seek(SeekFrom::Start(from)).is_err() {
+            break;
+        }
+        let mut buf = vec![0u8; step as usize];
+        if file.read_exact(&mut buf).is_err() {
+            break;
+        }
+        let mut boundary = None;
+        for idx in (0..buf.len()).rev() {
+            if buf[idx] == b'\n' {
+                lines += 1;
+                if lines > max_lines {
+                    boundary = Some(from + idx as u64 + 1);
+                    break;
+                }
+            }
+        }
+        if let Some(value) = boundary {
+            start = value;
+            break;
+        }
+        cursor = from;
+    }
+
+    let to_read = (end - start).min(MAX_READ_BYTES);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return (String::new(), 0, end, false);
+    }
+    let mut buffer = Vec::new();
+    let _ = file.take(to_read).read_to_end(&mut buffer);
+    let text = strip_ansi(&decode(&buffer)).into_owned();
+    (text, start, end, start > 0)
+}
+
+/// 读取日志尾部一页，或沿 before 偏移继续向前加载更早的日志
+pub fn read_log_page(
+    app: &AppHandle,
+    id: &str,
+    before: Option<(u64, u64)>,
+    max_lines: usize,
+) -> LogPage {
+    let dir = logs_dir(app);
+    let out_path = log_path(&dir, id, "out");
+    let err_path = log_path(&dir, id, "err");
+    let out_len = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    let err_len = fs::metadata(&err_path).map(|m| m.len()).unwrap_or(0);
+    let (out_end, err_end) = match before {
+        Some((out, err)) => (out.min(out_len), err.min(err_len)),
+        None => (out_len, err_len),
+    };
+    let (out, out_start, out_end, out_more) = read_window(&out_path, out_end, max_lines);
+    let (err, err_start, err_end, err_more) = read_window(&err_path, err_end, max_lines);
+    LogPage {
+        out,
+        out_start,
+        out_end,
+        err,
+        err_start,
+        err_end,
+        has_more: out_more || err_more,
+    }
 }
 
 pub fn remove_logs(app: &AppHandle, id: &str) {

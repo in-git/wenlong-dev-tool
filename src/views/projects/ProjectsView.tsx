@@ -21,7 +21,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { FolderPlus, GripVertical, Loader2, PanelLeftOpen, Play, RefreshCw, Square } from "lucide-react";
+import { FolderPlus, Loader2, PanelLeftOpen, Play, RefreshCw, Settings, Square } from "lucide-react";
 import { getProjectUrl, openInExplorer } from "../../api";
 import {
   CATEGORY_META,
@@ -42,6 +42,7 @@ import ProjectFilters from "./components/ProjectFilters";
 import EmptyState from "./components/EmptyState";
 import QrDialog from "./components/QrDialog";
 import ConfirmDialog from "./components/ConfirmDialog";
+import SettingsDialog from "./components/SettingsDialog";
 import { isActive, useProjects } from "./hooks/useProjects";
 
 let lastToast = { text: "", at: 0 };
@@ -49,7 +50,7 @@ const EMPTY_LOGS: LogLine[] = [];
 
 type CardHandlers = Omit<
   ComponentProps<typeof ProjectCard>,
-  "project" | "run" | "logs" | "dragHandle"
+  "project" | "run" | "logs" | "dragListeners"
 >;
 
 export default function ProjectsView() {
@@ -69,6 +70,7 @@ export default function ProjectsView() {
     roots,
     runs,
     logs,
+    loadMoreLogs,
     scanning,
     addPaths,
     rescan,
@@ -76,6 +78,7 @@ export default function ProjectsView() {
     stop,
     restart,
     runScript,
+    startMany,
     startAll,
     stopAll,
     reorder,
@@ -103,6 +106,7 @@ export default function ProjectsView() {
   const [pendingRemove, setPendingRemove] = useState<Project | null>(null);
   const [pendingRemoveRoot, setPendingRemoveRoot] = useState<string | null>(null);
   const [qrProject, setQrProject] = useState<Project | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -196,10 +200,10 @@ export default function ProjectsView() {
   }, [pendingRemoveRoot, removeRootPath, notify, selected, selectedFolder]);
 
   const openLink = useCallback(
-    async (project: Project) => {
+    async (project: Project, url?: string) => {
       if (!project.port) return;
       try {
-        await openUrl(await getProjectUrl(project.port));
+        await openUrl(url ?? (await getProjectUrl(project.port)));
       } catch (error) {
         notify(String(error), "error");
       }
@@ -262,9 +266,9 @@ export default function ProjectsView() {
         const status = runs[project.id]?.status ?? "stopped";
         return status === "stopped" || status === "error";
       });
-      void Promise.all(targets.map((project) => start(project.id)));
+      void startMany(targets.map((project) => project.id));
     },
-    [runs, start],
+    [runs, startMany],
   );
 
   const stopGroup = useCallback(
@@ -373,8 +377,9 @@ export default function ProjectsView() {
       onCopyPath: copyPath,
       onShowQr: (project) => setQrProject(project),
       onRunScript: (id, command, port) => void runScript(id, command, port),
+      onLoadMoreLogs: (id) => loadMoreLogs(id),
     }),
-    [start, stop, restart, requestRemove, openLink, copyPath, runScript],
+    [start, stop, restart, requestRemove, openLink, copyPath, runScript, loadMoreLogs],
   );
 
   return (
@@ -390,6 +395,7 @@ export default function ProjectsView() {
           onAddFolder={() => void pickFolder()}
           onReorderRoots={(nextRoots) => void reorderRoots(nextRoots)}
           onCollapse={() => setSidebarCollapsed(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : null}
 
@@ -502,6 +508,20 @@ export default function ProjectsView() {
             </DndContext>
           )}
         </section>
+
+        {sidebarCollapsed ? (
+          <div className="fixed bottom-3 left-3 z-10">
+            <Tip label="设置" placement="right">
+              <button
+                className="inline-flex size-7 items-center justify-center rounded-[7px] border border-line-strong bg-surface text-ink-2 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink"
+                onClick={() => setSettingsOpen(true)}
+                aria-label="设置"
+              >
+                <Settings size={14} />
+              </button>
+            </Tip>
+          </div>
+        ) : null}
       </main>
 
       {selectedFolderGroup ? (
@@ -524,6 +544,7 @@ export default function ProjectsView() {
           onReveal={() => void openInExplorer(selectedProject.path)}
           onClearLogs={() => clearLogs(selectedProject.id)}
           onCopyLogs={() => copyLogs(logs[selectedProject.id] ?? [])}
+          onLoadMoreLogs={() => loadMoreLogs(selectedProject.id)}
           onCleanModules={() => cleanModules(selectedProject.id)}
           onSetAlias={(alias) => setAlias(selectedProject.id, alias)}
           onRemove={() => requestRemove(selectedProject)}
@@ -551,6 +572,12 @@ export default function ProjectsView() {
       ) : null}
 
       <QrDialog project={qrProject} onClose={() => setQrProject(null)} />
+
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        notify={notify}
+      />
 
       <ConfirmDialog
         open={pendingRemove !== null}
@@ -599,15 +626,7 @@ const SortableItem = memo(function SortableItem({
   logs: LogLine[];
   handlers: CardHandlers;
 }) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id });
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
 
   const style: CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -615,30 +634,13 @@ const SortableItem = memo(function SortableItem({
     opacity: isDragging ? 0.55 : undefined,
   };
 
-  const handle = useMemo(
-    () => (
-      <Tip label="拖拽排序" placement="bottom">
-        <button
-          ref={setActivatorNodeRef}
-          className="grid size-7 cursor-grab place-items-center rounded-[7px] bg-transparent text-ink-3 transition-colors duration-[120ms] hover:text-ink-2 active:cursor-grabbing"
-          aria-label="拖拽排序"
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical size={13} />
-        </button>
-      </Tip>
-    ),
-    [attributes, listeners, setActivatorNodeRef],
-  );
-
   return (
     <div ref={setNodeRef} className="min-w-0" style={style}>
       <ProjectCard
         project={project}
         run={run}
         logs={logs}
-        dragHandle={handle}
+        dragListeners={listeners}
         {...handlers}
       />
     </div>

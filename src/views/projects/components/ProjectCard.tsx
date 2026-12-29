@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
+import type { DraggableSyntheticListeners } from "@dnd-kit/core";
 import {
   Copy,
-  ExternalLink,
   FolderOpen,
+  Globe,
   Info,
   Loader2,
   Play,
@@ -17,7 +18,9 @@ import type { LogLine, Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
 import StatusIcon, { STATUS_META } from "../../../components/StatusIcon";
 import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
-import { useProjectShareUrl, useProjectUrl } from "../hooks/useProjectUrl";
+import { getLanAddress } from "../../../api";
+import { useProjectShareUrl } from "../hooks/useProjectUrl";
+import { useLogScroll } from "../hooks/useLogScroll";
 
 interface Props {
   project: Project;
@@ -28,12 +31,13 @@ interface Props {
   onStop: (id: string) => void;
   onRestart: (id: string) => void;
   onRemove: (project: Project) => void;
-  onOpenLink: (project: Project) => void;
+  onOpenLink: (project: Project, url?: string) => void;
   onReveal: (project: Project) => void;
   onCopyPath: (project: Project) => void;
   onShowQr: (project: Project) => void;
   onRunScript: (id: string, command: string, port: number | null) => void;
-  dragHandle?: ReactNode;
+  onLoadMoreLogs: (id: string) => Promise<number>;
+  dragListeners?: DraggableSyntheticListeners;
 }
 
 function ProjectCard({
@@ -50,7 +54,8 @@ function ProjectCard({
   onCopyPath,
   onShowQr,
   onRunScript,
-  dragHandle,
+  onLoadMoreLogs,
+  dragListeners,
 }: Props) {
   const meta = kindMeta(project.kind);
   const status = run?.status ?? "stopped";
@@ -60,13 +65,23 @@ function ProjectCard({
   const pending = status === "starting" || status === "installing" || status === "stopping";
   const failed = status === "error";
   const stopped = status === "stopped";
-  const link = useProjectUrl(project.port);
   const shareUrl = useProjectShareUrl(project.port);
+  const [lanIp, setLanIp] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getLanAddress().then((ip) => {
+      if (active) setLanIp(ip);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const startedAt = run?.startedAt;
   const [now, setNow] = useState(() => Date.now());
-  const consoleRef = useRef<HTMLDivElement>(null);
-  const stickRef = useRef(true);
+  const loadMore = useCallback(() => onLoadMoreLogs(project.id), [onLoadMoreLogs, project.id]);
+  const { ref: consoleRef, onScroll } = useLogScroll(logs, running, loadMore);
 
   useEffect(() => {
     if (!startedAt) return;
@@ -74,17 +89,6 @@ function ProjectCard({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [startedAt]);
-
-  useEffect(() => {
-    if (running) stickRef.current = true;
-  }, [running]);
-
-  useEffect(() => {
-    const el = consoleRef.current;
-    if (el && stickRef.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [logs]);
 
   const duration = running && startedAt ? formatDuration(now - startedAt) : null;
   const command = run?.command || project.startCommand;
@@ -106,12 +110,32 @@ function ProjectCard({
       data-status={status}
       onClick={() => onSelect(project.id)}
     >
-      <div className="flex min-w-0 items-center gap-2 px-[10px] py-2">
+      <div
+        {...dragListeners}
+        className="flex min-w-0 cursor-grab select-none items-center gap-2 px-[10px] py-2 active:cursor-grabbing"
+      >
+        <div
+          className={`grid size-5 shrink-0 place-items-center rounded-[6px] text-[10px] font-bold tracking-[-0.02em] text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.28)] ${
+            stopped ? "opacity-75 grayscale" : ""
+          }`}
+          style={{ background: meta.color }}
+        >
+          {meta.mark}
+        </div>
+        <h3
+          className={`min-w-0 flex-1 truncate text-[14px] font-semibold tracking-[-0.01em] ${
+            stopped ? "text-ink-2" : "text-ink"
+          }`}
+          title={project.name}
+        >
+          {projectLabel(project)}
+        </h3>
         <Popover>
           <PopoverTrigger asChild>
             <button
               className="grid size-6 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink"
               aria-label="项目信息"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
             >
               <Info size={15} />
@@ -171,26 +195,7 @@ function ProjectCard({
             </div>
           </PopoverContent>
         </Popover>
-        <div
-          className={`grid size-[38px] shrink-0 place-items-center rounded-[10px] text-[12.5px] font-bold tracking-[-0.02em] text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.28)] ${
-            stopped ? "opacity-75 grayscale" : ""
-          }`}
-          style={{ background: meta.color }}
-        >
-          {meta.mark}
-        </div>
-        <h3
-          className={`min-w-0 flex-1 truncate text-[14px] font-semibold tracking-[-0.01em] ${
-            stopped ? "text-ink-2" : "text-ink"
-          }`}
-          title={project.name}
-        >
-          {projectLabel(project)}
-        </h3>
         <StatusIcon status={status} exitCode={run?.exitCode} />
-        <div className="-mr-1 flex shrink-0" onClick={(event) => event.stopPropagation()}>
-          {dragHandle}
-        </div>
       </div>
 
       <div
@@ -223,13 +228,10 @@ function ProjectCard({
             <div
               className="terminal-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-2 font-mono text-[11.5px] leading-[18px] text-[#e7e9ed] select-text [scrollbar-color:rgba(255,255,255,0.22)_transparent] [scrollbar-width:thin]"
               ref={consoleRef}
-              onScroll={(event) => {
-                const el = event.currentTarget;
-                stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
-              }}
+              onScroll={onScroll}
             >
-              {logs.map((log, i) => (
-                <div key={`${log.ts}-${i}`} className={`flex gap-2 ${log.stream}`}>
+              {logs.map((log) => (
+                <div key={log.seq} className={`flex gap-2 ${log.stream}`}>
                   <span className="shrink-0 text-[#5c6470]">{formatTime(log.ts)}</span>
                   <span
                     className={`min-w-0 truncate ${
@@ -299,11 +301,35 @@ function ProjectCard({
               </button>
             </Tip>
             {project.kind === "node" && project.port ? (
-              <Tip label={`打开 ${link}`} placement="top">
-                <button className={footBtn} onClick={() => onOpenLink(project)}>
-                  <ExternalLink size={14} />
-                </button>
-              </Tip>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    className={footBtn}
+                    aria-label="打开链接"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Globe size={14} />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" side="top" className="w-[220px] p-1">
+                  <button
+                    className="flex w-full items-center justify-between gap-3 rounded-[6px] border-0 bg-transparent px-2 py-[7px] text-left text-[12px] text-ink transition-colors hover:bg-hover"
+                    onClick={() => onOpenLink(project, `http://127.0.0.1:${project.port}`)}
+                  >
+                    <span>本地启动</span>
+                    <span className="font-mono text-[11px] text-ink-3">127.0.0.1</span>
+                  </button>
+                  <button
+                    className="flex w-full items-center justify-between gap-3 rounded-[6px] border-0 bg-transparent px-2 py-[7px] text-left text-[12px] text-ink transition-colors hover:bg-hover disabled:opacity-45"
+                    disabled={!lanIp}
+                    onClick={() => onOpenLink(project, `http://${lanIp}:${project.port}`)}
+                  >
+                    <span>局域网启动</span>
+                    <span className="font-mono text-[11px] text-ink-3">{lanIp ?? "不可用"}</span>
+                  </button>
+                </PopoverContent>
+              </Popover>
             ) : null}
             {shareUrl && status === "running" && run?.ready ? (
               <Tip label="查看链接二维码" placement="top">
