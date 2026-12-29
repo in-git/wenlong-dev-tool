@@ -21,7 +21,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronRight, FolderPlus, GripVertical, Loader2, Play, RefreshCw, Square } from "lucide-react";
+import { FolderPlus, GripVertical, Loader2, PanelLeftOpen, Play, RefreshCw, Square } from "lucide-react";
 import { getProjectUrl, openInExplorer } from "../../api";
 import {
   CATEGORY_META,
@@ -86,8 +86,16 @@ export default function ProjectsView() {
     cleanNodeModules,
   } = useProjects(notify);
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem("wl-sidebar-collapsed") === "1",
+  );
+
+  useEffect(() => {
+    localStorage.setItem("wl-sidebar-collapsed", sidebarCollapsed ? "1" : "0");
+  }, [sidebarCollapsed]);
+
   const [category, setCategory] = useState<CategoryKey>("all");
-  const [selectedRoot, setSelectedRoot] = useState<string | null>(null);
+  const [selectedRoot, setSelectedRoot] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -177,7 +185,6 @@ export default function ProjectsView() {
     try {
       const ids = await removeRootPath(root);
       if (selected && ids.includes(selected)) setSelected(null);
-      if (selectedRoot === root) setSelectedRoot(null);
       if (selectedFolder === root) setSelectedFolder(null);
       notify(`已移除文件夹「${folderName(root)}」`);
     } catch (error) {
@@ -185,7 +192,7 @@ export default function ProjectsView() {
     } finally {
       setPendingRemoveRoot(null);
     }
-  }, [pendingRemoveRoot, removeRootPath, notify, selected, selectedRoot, selectedFolder]);
+  }, [pendingRemoveRoot, removeRootPath, notify, selected, selectedFolder]);
 
   const openLink = useCallback(
     async (project: Project) => {
@@ -275,18 +282,28 @@ export default function ProjectsView() {
     [runs, stop],
   );
 
+  const activeRoot = roots.includes(selectedRoot) ? selectedRoot : roots[0] ?? null;
+
+  const rootProjects = useMemo(
+    () =>
+      activeRoot
+        ? projects.filter((project) => pathUnder(project.path, activeRoot))
+        : [],
+    [projects, activeRoot],
+  );
+
   const counts = useMemo(() => {
     const running = projects.filter((project) => isActive(runs[project.id])).length;
-    return { all: projects.length, running };
+    return { running };
   }, [projects, runs]);
 
   const categoryCounts = useMemo(() => {
     const result = {} as Record<CategoryKey, number>;
     for (const meta of CATEGORY_META) {
-      result[meta.key] = projects.filter((project) => matchCategory(project, meta.key)).length;
+      result[meta.key] = rootProjects.filter((project) => matchCategory(project, meta.key)).length;
     }
     return result;
-  }, [projects]);
+  }, [rootProjects]);
 
   const rootCounts = useMemo(() => {
     const result: Record<string, number> = {};
@@ -307,11 +324,12 @@ export default function ProjectsView() {
   );
 
   const visible = useMemo(() => {
-    let list = projects;
-    if (selectedRoot) list = list.filter((project) => pathUnder(project.path, selectedRoot));
-    if (category !== "all") list = list.filter((project) => matchCategory(project, category));
+    const list =
+      category === "all"
+        ? rootProjects
+        : rootProjects.filter((project) => matchCategory(project, category));
     return [...list].sort((a, b) => rank(a) - rank(b));
-  }, [projects, selectedRoot, category, rank]);
+  }, [rootProjects, category, rank]);
 
   const visibleIds = useMemo(() => visible.map((project) => project.id), [visible]);
 
@@ -342,10 +360,6 @@ export default function ProjectsView() {
   const selectedProject = projects.find((project) => project.id === selected) ?? null;
   const allStarted =
     projects.length > 0 && projects.every((project) => isActive(runs[project.id]));
-  const title = selectedRoot
-    ? folderName(selectedRoot)
-    : (CATEGORY_META.find((meta) => meta.key === category)?.label ?? "全部项目");
-
   const cardHandlers = useMemo<CardHandlers>(
     () => ({
       onSelect: setSelected,
@@ -364,45 +378,46 @@ export default function ProjectsView() {
 
   return (
     <>
-      <ProjectFilters
-        total={projects.length}
-        roots={roots}
-        rootCounts={rootCounts}
-        selectedRoot={selectedRoot}
-        onSelectRoot={setSelectedRoot}
-        onOpenRoot={setSelectedFolder}
-        onRemoveRoot={requestRemoveRoot}
-        onAddFolder={() => void pickFolder()}
-      />
+      {!sidebarCollapsed ? (
+        <ProjectFilters
+          roots={roots}
+          rootCounts={rootCounts}
+          selectedRoot={activeRoot}
+          onSelectRoot={setSelectedRoot}
+          onOpenRoot={setSelectedFolder}
+          onRemoveRoot={requestRemoveRoot}
+          onAddFolder={() => void pickFolder()}
+          onCollapse={() => setSidebarCollapsed(true)}
+        />
+      ) : null}
 
-      <main className="content">
-        <header className="content-header">
-          <div>
-            <div className="breadcrumb">
-              <span>项目管理</span>
-              <ChevronRight size={11} />
-              <span>{selectedRoot ? "文件夹" : "项目"}</span>
-            </div>
-            <h1>{title}</h1>
-            <p className="subtitle">
-              共 {projects.length} 个项目 · {counts.running} 个运行中
-            </p>
-          </div>
-        </header>
-
+      <main className={`content${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
         <div className="action-bar">
-          <div className="category-tabs">
-            {CATEGORY_META.filter(
-              (meta) => meta.key === "all" || categoryCounts[meta.key] > 0,
-            ).map((meta) => (
-              <button
-                key={meta.key}
-                className={`category-tab${category === meta.key ? " active" : ""}`}
-                onClick={() => setCategory(meta.key)}
-              >
-                {meta.label}
-              </button>
-            ))}
+          <div className="action-left">
+            {sidebarCollapsed ? (
+              <Tip label="展开侧边栏" placement="bottom">
+                <button
+                  className="btn btn-secondary btn-icon"
+                  onClick={() => setSidebarCollapsed(false)}
+                  aria-label="展开侧边栏"
+                >
+                  <PanelLeftOpen size={14} />
+                </button>
+              </Tip>
+            ) : null}
+            <div className="category-tabs">
+              {CATEGORY_META.filter(
+                (meta) => meta.key === "all" || categoryCounts[meta.key] > 0,
+              ).map((meta) => (
+                <button
+                  key={meta.key}
+                  className={`category-tab${category === meta.key ? " active" : ""}`}
+                  onClick={() => setCategory(meta.key)}
+                >
+                  {meta.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="action-buttons">
             {!allStarted ? (
@@ -427,7 +442,7 @@ export default function ProjectsView() {
                 <Square size={11} fill="currentColor" />
               </button>
             </Tip>
-            <Tip label="重新扫描全部项目" placement="bottom">
+            <Tip label="重新扫描" placement="bottom">
               <button
                 className="btn btn-secondary btn-icon"
                 onClick={performRescan}
@@ -479,14 +494,8 @@ export default function ProjectsView() {
         </section>
       </main>
 
-      {selectedProject || selectedFolderGroup ? (
-        <div
-          className="drawer-backdrop"
-          onClick={() => {
-            setSelected(null);
-            setSelectedFolder(null);
-          }}
-        />
+      {selectedFolderGroup ? (
+        <div className="drawer-backdrop" onClick={() => setSelectedFolder(null)} />
       ) : null}
 
       {selectedProject ? (

@@ -64,6 +64,16 @@ export interface LogChunk {
   truncated: boolean;
 }
 
+export interface ProjectLogChunk extends LogChunk {
+  id: string;
+}
+
+export interface LogCursor {
+  id: string;
+  outOffset: number;
+  errOffset: number;
+}
+
 export interface LogLine {
   stream: "stdout" | "stderr";
   line: string;

@@ -16,7 +16,7 @@ interface Meta {
   dot?: boolean;
 }
 
-const STATUS_META: Record<RunStatus, Meta> = {
+export const STATUS_META: Record<RunStatus, Meta> = {
   starting: { label: "启动中", tone: "pending", icon: Loader2, spin: true },
   installing: { label: "安装依赖中", tone: "pending", icon: Loader2, spin: true },
   running: { label: "运行中", tone: "running", icon: Circle, dot: true },

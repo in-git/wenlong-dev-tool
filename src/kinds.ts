@@ -26,7 +26,7 @@ export type CategoryKey =
   | "ruby";
 
 export const CATEGORY_META: { key: CategoryKey; label: string }[] = [
-  { key: "all", label: "全部项目" },
+  { key: "all", label: "全部" },
   { key: "frontend", label: "前端" },
   { key: "java", label: "Java" },
   { key: "node", label: "Node.js" },

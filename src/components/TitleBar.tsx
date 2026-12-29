@@ -1,26 +1,13 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Minus, Moon, Sun, X } from "lucide-react";
-import Tip from "./Tip";
+import { Minus, X } from "lucide-react";
 
-interface Props {
-  dark: boolean;
-  onToggleTheme: () => void;
-}
-
-export default function TitleBar({ dark, onToggleTheme }: Props) {
+export default function TitleBar() {
   const win = getCurrentWindow();
 
   return (
     <header className="titlebar" data-tauri-drag-region>
-      <div className="titlebar-left">
-        <Tip label="切换外观" placement="bottom">
-          <button className="ghost-icon" onClick={onToggleTheme} aria-label="切换外观">
-            {dark ? <Sun size={14} /> : <Moon size={14} />}
-          </button>
-        </Tip>
-      </div>
       <div className="title" data-tauri-drag-region>
-        文龙开发工具箱
+        文龙项目管理器
       </div>
       <div className="traffic">
         <button className="dot min" onClick={() => void win.minimize()} aria-label="最小化">

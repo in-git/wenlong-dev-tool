@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "文龙开发工具箱",
+        "title": "文龙项目管理器",
         "width": 1200,
         "height": 780,
         "minWidth": 960,

@@ -1,7 +1,7 @@
 import { QRCodeSVG } from "qrcode.react";
 import { projectLabel } from "../../../kinds";
 import type { Project } from "../../../types";
-import { useProjectUrl } from "../hooks/useProjectUrl";
+import { useProjectShareUrl } from "../hooks/useProjectUrl";
 import {
   Dialog,
   DialogContent,
@@ -15,7 +15,7 @@ interface Props {
 }
 
 export default function QrDialog({ project, onClose }: Props) {
-  const url = useProjectUrl(project?.port);
+  const url = useProjectShareUrl(project?.port);
 
   return (
     <Dialog
@@ -29,7 +29,7 @@ export default function QrDialog({ project, onClose }: Props) {
         <DialogDescription className="sr-only">
           使用手机扫描二维码打开本地服务
         </DialogDescription>
-        {project?.port ? (
+        {project && url ? (
           <div className="qr-preview">
             <div className="qr-box">
               <QRCodeSVG

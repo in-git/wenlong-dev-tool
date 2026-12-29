@@ -5,11 +5,12 @@ import {
   listProjects,
   listRoots,
   listRunning,
-  readProjectLog,
+  readProjectsLogs,
   removeRoot,
   removeNodeModules,
   removeProject,
   reorderProjects,
+  reorderRoots as reorderRootsApi,
   restartProject,
   rescanProjects,
   scanAndAdd,
@@ -123,71 +124,129 @@ export function useProjects(notify: Notify) {
   // 日志读取落盘文件：即使软件退出/重启，输出也不会中断
   useEffect(() => {
     let stopped = false;
-    let polling = false;
+    let timer: number | undefined;
+    let inFlight = false;
+    let delay = 300;
 
     const pull = async () => {
-      if (polling) return;
-      polling = true;
+      if (inFlight || stopped || document.hidden) return;
+      const ids = Object.keys(runsRef.current);
+      if (ids.length === 0) {
+        delay = 2000;
+        schedule();
+        return;
+      }
+      inFlight = true;
+      const entries = ids.map((id) => ({
+        id,
+        outOffset: logOffsets.current[id]?.out ?? 0,
+        errOffset: logOffsets.current[id]?.err ?? 0,
+      }));
       try {
-        for (const id of Object.keys(runsRef.current)) {
-          if (stopped) return;
-          const offset = logOffsets.current[id] ?? { out: 0, err: 0 };
-          try {
-            const chunk = await readProjectLog(id, offset.out, offset.err);
-            if (stopped) return;
-            logOffsets.current[id] = { out: chunk.outOffset, err: chunk.errOffset };
+        const chunks = await readProjectsLogs(entries);
+        if (stopped) return;
+        const updates: Record<string, LogLine[]> = {};
+        const resets = new Set<string>();
+        const ports: { id: string; port: number }[] = [];
+        const ts = Date.now();
+        let gotLines = false;
 
-            const lines: LogLine[] = [];
-            const ts = Date.now();
-            if (chunk.out) {
-              for (const line of chunk.out.split("\n")) {
-                if (line.trim()) lines.push({ stream: "stdout", line, ts });
-              }
+        for (const chunk of chunks) {
+          logOffsets.current[chunk.id] = {
+            out: chunk.outOffset,
+            err: chunk.errOffset,
+          };
+          if (chunk.truncated) resets.add(chunk.id);
+          const lines: LogLine[] = [];
+          if (chunk.out) {
+            for (const line of chunk.out.split("\n")) {
+              if (line.trim()) lines.push({ stream: "stdout", line, ts });
             }
-            if (chunk.err) {
-              for (const line of chunk.err.split("\n")) {
-                if (line.trim()) lines.push({ stream: "stderr", line, ts });
-              }
-            }
-
-            if (lines.length > 0 || chunk.truncated) {
-              setLogs((prev) => {
-                const base = chunk.truncated ? [] : prev[id] ?? [];
-                const merged = [...base, ...lines];
-                return {
-                  ...prev,
-                  [id]: merged.length > 500 ? merged.slice(merged.length - 500) : merged,
-                };
-              });
-            }
-
-            if (chunk.port) {
-              setProjects((prev) => {
-                const target = prev.find((item) => item.id === id);
-                if (!target || target.port === chunk.port) return prev;
-                return prev.map((item) =>
-                  item.id === id ? { ...item, port: chunk.port } : item,
-                );
-              });
-              setRuns((prev) => {
-                const before = prev[id] ?? { status: "running" as const, pid: null };
-                return before.ready ? prev : { ...prev, [id]: { ...before, ready: true } };
-              });
-            }
-          } catch {
-            // 单次读取失败不影响下一轮
           }
+          if (chunk.err) {
+            for (const line of chunk.err.split("\n")) {
+              if (line.trim()) lines.push({ stream: "stderr", line, ts });
+            }
+          }
+          if (lines.length > 0) {
+            gotLines = true;
+            updates[chunk.id] = lines;
+          }
+          if (chunk.port) ports.push({ id: chunk.id, port: chunk.port });
         }
+
+        if (gotLines || resets.size > 0) {
+          setLogs((prev) => {
+            const next = { ...prev };
+            for (const id of new Set([...Object.keys(updates), ...resets])) {
+              const base = resets.has(id) ? [] : prev[id] ?? [];
+              const merged = [...base, ...(updates[id] ?? [])];
+              next[id] = merged.length > 500 ? merged.slice(merged.length - 500) : merged;
+            }
+            return next;
+          });
+        }
+
+        if (ports.length > 0) {
+          const portMap = new Map(ports.map((item) => [item.id, item.port]));
+          setProjects((prev) => {
+            let changed = false;
+            const next = prev.map((item) => {
+              const port = portMap.get(item.id);
+              if (port === undefined || item.port === port) return item;
+              changed = true;
+              return { ...item, port };
+            });
+            return changed ? next : prev;
+          });
+          setRuns((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const id of portMap.keys()) {
+              const before = next[id] ?? { status: "running" as const, pid: null };
+              if (!before.ready) {
+                next[id] = { ...before, ready: true };
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+        delay = gotLines ? 300 : Math.min(delay * 2, 3000);
+      } catch {
+        delay = Math.min(delay * 2, 3000);
       } finally {
-        polling = false;
+        inFlight = false;
+        schedule();
       }
     };
 
+    const schedule = () => {
+      if (stopped || document.hidden || timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void pull();
+      }, delay);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timer = undefined;
+        }
+      } else {
+        delay = 300;
+        schedule();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
     void pull();
-    const timer = window.setInterval(() => void pull(), 800);
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
@@ -410,6 +469,20 @@ export function useProjects(notify: Notify) {
     [notify],
   );
 
+  const reorderRoots = useCallback(
+    async (nextRoots: string[]) => {
+      const previous = roots;
+      setRoots(nextRoots);
+      try {
+        await reorderRootsApi(nextRoots);
+      } catch (error) {
+        setRoots(previous);
+        notify(String(error), "error");
+      }
+    },
+    [roots, notify],
+  );
+
   const remove = useCallback(async (id: string) => {
     await removeProject(id);
     setProjects((prev) => prev.filter((item) => item.id !== id));
@@ -459,6 +532,7 @@ export function useProjects(notify: Notify) {
     startAll,
     stopAll,
     reorder,
+    reorderRoots,
     remove,
     setAlias,
     clearLogs,

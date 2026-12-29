@@ -1,5 +1,6 @@
 use crate::scanner::Project;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -11,6 +12,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// 单个日志文件超过该大小时，下次启动会重建，避免无限增长
 const LOG_LIMIT: u64 = 2 * 1024 * 1024;
+/// 单次读取上限，避免日志爆发时一次性把大文件读入内存并拖慢界面
+const MAX_READ_BYTES: u64 = 64 * 1024;
+const MAX_LINES: usize = 200;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +36,26 @@ pub struct AppState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogChunk {
+    pub out: String,
+    pub out_offset: u64,
+    pub err: String,
+    pub err_offset: u64,
+    pub port: Option<u16>,
+    pub truncated: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogCursor {
+    pub id: String,
+    pub out_offset: u64,
+    pub err_offset: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectLogChunk {
+    pub id: String,
     pub out: String,
     pub out_offset: u64,
     pub err: String,
@@ -226,7 +250,7 @@ pub fn append_log(app: &AppHandle, project_id: &str, stream: &str, line: &str) {
     }
 }
 
-/// 从指定偏移读取新增日志，只返回完整行，避免半行导致重复
+/// 从指定偏移读取新增日志，只返回完整行，超出上限的部分留待下一轮
 fn read_chunk(path: &Path, offset: u64) -> (String, u64, bool) {
     let Ok(mut file) = fs::File::open(path) else {
         return (String::new(), offset, false);
@@ -244,20 +268,29 @@ fn read_chunk(path: &Path, offset: u64) -> (String, u64, bool) {
     if file.seek(SeekFrom::Start(start)).is_err() {
         return (String::new(), start, truncated);
     }
+    let limit = (len - start).min(MAX_READ_BYTES);
     let mut buffer = Vec::new();
-    if file.take(len - start).read_to_end(&mut buffer).is_err() {
+    if file.take(limit).read_to_end(&mut buffer).is_err() {
         return (String::new(), start, truncated);
     }
-    let Some(last) = buffer.iter().rposition(|byte| *byte == b'\n') else {
-        return (String::new(), start, truncated);
-    };
-    let consumed = last + 1;
-    let text = decode(&buffer[..consumed]).replace("\r\n", "\n");
-    (
-        strip_ansi(&text),
-        start + consumed as u64,
-        truncated,
-    )
+    let mut consumed = 0usize;
+    let mut lines = 0usize;
+    let mut text = String::new();
+    for segment in buffer.split_inclusive(|&byte| byte == b'\n') {
+        if lines >= MAX_LINES || segment.last() != Some(&b'\n') {
+            break;
+        }
+        let content = segment
+            .strip_suffix(b"\r\n")
+            .or_else(|| segment.strip_suffix(b"\n"))
+            .unwrap_or(segment);
+        let decoded = decode(content);
+        text.push_str(&strip_ansi(&decoded));
+        text.push('\n');
+        consumed += segment.len();
+        lines += 1;
+    }
+    (text, start + consumed as u64, truncated)
 }
 
 pub fn read_logs(app: &AppHandle, id: &str, out_offset: u64, err_offset: u64) -> LogChunk {
@@ -281,6 +314,24 @@ pub fn read_logs(app: &AppHandle, id: &str, out_offset: u64, err_offset: u64) ->
         port,
         truncated: out_truncated || err_truncated,
     }
+}
+
+pub fn read_logs_batch(app: &AppHandle, cursors: &[LogCursor]) -> Vec<ProjectLogChunk> {
+    cursors
+        .iter()
+        .map(|cursor| {
+            let chunk = read_logs(app, &cursor.id, cursor.out_offset, cursor.err_offset);
+            ProjectLogChunk {
+                id: cursor.id.clone(),
+                out: chunk.out,
+                out_offset: chunk.out_offset,
+                err: chunk.err,
+                err_offset: chunk.err_offset,
+                port: chunk.port,
+                truncated: chunk.truncated,
+            }
+        })
+        .collect()
 }
 
 pub fn remove_logs(app: &AppHandle, id: &str) {
@@ -311,17 +362,20 @@ pub fn sync_port(app: &AppHandle, project_id: &str, port: u16) {
     }
 }
 
-fn decode(bytes: &[u8]) -> String {
+fn decode(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_string(),
+        Ok(text) => Cow::Borrowed(text),
         Err(_) => {
             let (text, _, _) = encoding_rs::GBK.decode(bytes);
-            text.into_owned()
+            Cow::Owned(text.into_owned())
         }
     }
 }
 
-fn strip_ansi(input: &str) -> String {
+fn strip_ansi(input: &str) -> Cow<'_, str> {
+    if !input.contains('\u{1b}') {
+        return Cow::Borrowed(input);
+    }
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -356,7 +410,7 @@ fn strip_ansi(input: &str) -> String {
             None => {}
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 pub fn kill_tree(pid: u32) {

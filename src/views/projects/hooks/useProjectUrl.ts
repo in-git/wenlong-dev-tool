@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getProjectUrl } from "../../../api";
+import { getProjectShareUrl, getProjectUrl } from "../../../api";
 
 export function useProjectUrl(port?: number | null) {
   const [url, setUrl] = useState(port ? `http://localhost:${port}` : "");
@@ -12,6 +12,27 @@ export function useProjectUrl(port?: number | null) {
     let active = true;
     setUrl(`http://localhost:${port}`);
     getProjectUrl(port).then((value) => {
+      if (active) setUrl(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, [port]);
+
+  return url;
+}
+
+export function useProjectShareUrl(port?: number | null) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!port) {
+      setUrl(null);
+      return;
+    }
+    let active = true;
+    setUrl(null);
+    getProjectShareUrl(port).then((value) => {
       if (active) setUrl(value);
     });
     return () => {

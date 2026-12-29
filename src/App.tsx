@@ -4,16 +4,14 @@ import TitleBar from "./components/TitleBar";
 import Toaster from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
 import ClosePrompt from "./views/ClosePrompt";
-import ProjectRail, { type ModuleKey } from "./views/ProjectRail";
 import ProjectsView from "./views/projects/ProjectsView";
 
 export default function App() {
-  const [dark, setDark] = useState(() => {
+  const dark = (() => {
     const saved = localStorage.getItem("wl-theme");
     if (saved) return saved === "dark";
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
-  });
-  const [activeModule, setActiveModule] = useState<ModuleKey>("projects");
+  })();
   const [closePrompt, setClosePrompt] = useState(false);
 
   useEffect(() => {
@@ -46,11 +44,10 @@ export default function App() {
   return (
     <div className="app">
       <TooltipProvider delayDuration={150} skipDelayDuration={300}>
-        <TitleBar dark={dark} onToggleTheme={() => setDark((value) => !value)} />
+        <TitleBar />
 
         <div className="body">
-          <ProjectRail active={activeModule} onChange={setActiveModule} />
-          {activeModule === "projects" ? <ProjectsView /> : null}
+          <ProjectsView />
         </div>
 
         <ClosePrompt open={closePrompt} onClose={() => setClosePrompt(false)} />

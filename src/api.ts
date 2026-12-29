@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AddOutcome, LogChunk, Project, RunningInfo } from "./types";
+import type { AddOutcome, LogCursor, Project, ProjectLogChunk, RunningInfo } from "./types";
 
 export const scanAndAdd = (path: string) =>
   invoke<AddOutcome>("scan_and_add", { path });
@@ -12,6 +12,9 @@ export const removeRoot = (path: string) => invoke<string[]>("remove_root", { pa
 
 export const reorderProjects = (ids: string[]) =>
   invoke<void>("reorder_projects", { ids });
+
+export const reorderRoots = (roots: string[]) =>
+  invoke<void>("reorder_roots", { roots });
 
 export const rescanProjects = () => invoke<Project[]>("rescan_projects");
 
@@ -34,8 +37,8 @@ export const restartProject = (id: string, command?: string, port?: number | nul
 
 export const listRunning = () => invoke<RunningInfo[]>("list_running");
 
-export const readProjectLog = (id: string, outOffset: number, errOffset: number) =>
-  invoke<LogChunk>("read_project_log", { id, outOffset, errOffset });
+export const readProjectsLogs = (entries: LogCursor[]) =>
+  invoke<ProjectLogChunk[]>("read_projects_logs", { entries });
 
 export const openInExplorer = (path: string) =>
   invoke<void>("open_in_explorer", { path });
@@ -44,16 +47,21 @@ export const hideMainWindow = () => invoke<void>("hide_main_window");
 
 export const quitApp = () => invoke<void>("quit_app");
 
-let lanAddressPromise: Promise<string> | null = null;
+let lanAddressPromise: Promise<string | null> | null = null;
 
 export const getLanAddress = () => {
   if (!lanAddressPromise) {
-    lanAddressPromise = invoke<string>("get_lan_address").catch(() => "localhost");
+    lanAddressPromise = invoke<string | null>("get_lan_address").catch(() => null);
   }
   return lanAddressPromise;
 };
 
 export const getProjectUrl = async (port: number) => {
-  const host = await getLanAddress();
+  const host = (await getLanAddress()) ?? "localhost";
   return `http://${host}:${port}`;
+};
+
+export const getProjectShareUrl = async (port: number) => {
+  const host = await getLanAddress();
+  return host ? `http://${host}:${port}` : null;
 };

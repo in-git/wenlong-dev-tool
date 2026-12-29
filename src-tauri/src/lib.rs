@@ -170,6 +170,22 @@ fn remove_root(app: AppHandle, state: State<'_, AppState>, path: String) -> Resu
 }
 
 #[tauri::command]
+fn reorder_roots(state: State<'_, AppState>, roots: Vec<String>) -> Result<(), String> {
+    let mut current = state.roots.lock().map_err(|_| "状态锁定失败")?;
+    let mut ordered = Vec::with_capacity(current.len());
+    for root in &roots {
+        if let Some(index) = current.iter().position(|item| item == root) {
+            ordered.push(current.remove(index));
+        }
+    }
+    ordered.extend(current.iter().cloned());
+    *current = ordered;
+    drop(current);
+    persist(state.inner());
+    Ok(())
+}
+
+#[tauri::command]
 fn rescan_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
     let inner = state.inner();
     let paths: Vec<String> = inner
@@ -329,6 +345,20 @@ fn read_project_log(
     chunk
 }
 
+#[tauri::command]
+fn read_projects_logs(
+    app: AppHandle,
+    entries: Vec<process::LogCursor>,
+) -> Vec<process::ProjectLogChunk> {
+    let chunks = process::read_logs_batch(&app, &entries);
+    for chunk in &chunks {
+        if let Some(port) = chunk.port {
+            process::sync_port(&app, &chunk.id, port);
+        }
+    }
+    chunks
+}
+
 fn start_inner(
     app: &AppHandle,
     state: &AppState,
@@ -352,14 +382,23 @@ fn start_inner(
         .cloned()
         .ok_or_else(|| "项目不存在".to_string())?;
 
-    let is_custom = command.is_some();
-    let mut chosen = command
+    let chosen = command
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| project.start_command.clone());
 
     if chosen.is_empty() {
         return Err("启动命令为空，请先设置启动命令".to_string());
+    }
+
+    let desired_port = scanner::script_port(&chosen)
+        .or(port_hint)
+        .or(project.port);
+    if let Some(port) = desired_port {
+        if port_in_use(port) {
+            process::append_log(app, id, "out", &format!("端口 {port} 已被占用，正在结束占用进程…"));
+            free_port(port)?;
+        }
     }
 
     if let Some(plan) = dependency_plan(app, &project) {
@@ -408,54 +447,10 @@ fn start_inner(
         }
     }
 
-    // 启动前检测端口：优先使用脚本自身声明的端口，其次项目端口；被占用时自动换端口并改写命令
-    let desired_port = scanner::script_port(&chosen)
-        .or(port_hint)
-        .or(project.port);
-    let mut port_override: Option<(u16, String)> = None;
-    let mut actual_port = desired_port;
-    if let Some(port) = desired_port {
-        if port_in_use(port) {
-            match find_random_free_port() {
-                Some(free) => match rewrite_start_command(&chosen, port, free, &project.kind) {
-                    Some(rewritten) => {
-                        process::append_log(
-                            app,
-                            id,
-                            "err",
-                            &format!("端口 {port} 已被占用，改用 {free}：{rewritten}"),
-                        );
-                        chosen = rewritten.clone();
-                        port_override = Some((free, rewritten));
-                        actual_port = Some(free);
-                    }
-                    None => {
-                        actual_port = None;
-                        process::append_log(
-                            app,
-                            id,
-                            "err",
-                            &format!("端口 {port} 已被占用，但启动命令中没有可替换的端口参数"),
-                        );
-                    }
-                },
-                None => {
-                    actual_port = None;
-                    process::append_log(
-                        app,
-                        id,
-                        "err",
-                        &format!("端口 {port} 已被占用，且未找到可用端口"),
-                    );
-                }
-            }
-        }
-    }
-
     let mut spawn_target = project.clone();
     spawn_target.start_command = chosen.clone();
 
-    let pid = process::spawn(app, &spawn_target, actual_port)?;
+    let pid = process::spawn(app, &spawn_target, desired_port)?;
     if let Ok(mut running) = state.running.lock() {
         running.insert(
             id.to_string(),
@@ -470,13 +465,8 @@ fn start_inner(
     if let Ok(mut projects) = state.projects.lock() {
         if let Some(project) = projects.iter_mut().find(|project| project.id == id) {
             project.run_count += 1;
-            if let Some(port) = actual_port {
+            if let Some(port) = desired_port {
                 project.port = Some(port);
-            }
-            if let Some((_, command)) = &port_override {
-                if !is_custom {
-                    project.start_command = command.clone();
-                }
             }
         }
     }
@@ -783,70 +773,80 @@ fn port_in_use(port: u16) -> bool {
         || std::net::TcpListener::bind(("0.0.0.0", port)).is_err()
 }
 
-/// 在 10000-60000 内随机挑选可用端口，指定前先探测，最多连续检查 3 次
-fn find_random_free_port() -> Option<u16> {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let mut state = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos() as u64)
-        .unwrap_or(0x9e3779b9)
-        ^ (std::process::id() as u64);
-    for _ in 0..3 {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        let port = 10000 + (state as u32 % 50001) as u16;
-        if !port_in_use(port) {
-            return Some(port);
+#[cfg(windows)]
+fn listening_pids(port: u16) -> Vec<u32> {
+    use std::os::windows::process::CommandExt;
+    let output = std::process::Command::new("netstat")
+        .args(["-ano", "-p", "TCP"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let suffix = format!(":{port}");
+    let mut pids = Vec::new();
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let Some(proto) = fields.next() else {
+            continue;
+        };
+        if !proto.eq_ignore_ascii_case("TCP") {
+            continue;
+        }
+        let Some(local) = fields.next() else {
+            continue;
+        };
+        let _foreign = fields.next();
+        let Some(state) = fields.next() else {
+            continue;
+        };
+        let Some(pid) = fields.next().and_then(|value| value.parse::<u32>().ok()) else {
+            continue;
+        };
+        if state.eq_ignore_ascii_case("LISTENING")
+            && local.ends_with(&suffix)
+            && !pids.contains(&pid)
+        {
+            pids.push(pid);
         }
     }
-    None
+    pids
 }
 
-/// 替换命令中显式出现的端口
-fn rewrite_port(command: &str, old: u16, new: u16) -> Option<String> {
-    let old_text = old.to_string();
-    let new_text = new.to_string();
-    let mut out = command.to_string();
-    for pattern in ["--port=", "--port ", "-p=", "-p ", "PORT=", "port=", ":"] {
-        out = out.replace(&format!("{pattern}{old_text}"), &format!("{pattern}{new_text}"));
-    }
-    if out != command {
-        Some(out)
-    } else {
-        None
-    }
+#[cfg(not(windows))]
+fn listening_pids(port: u16) -> Vec<u32> {
+    std::process::Command::new("lsof")
+        .args(["-ti", &format!("tcp:{port}"), "-sTCP:LISTEN"])
+        .output()
+        .ok()
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| line.trim().parse::<u32>().ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// 命令里没有端口时，按项目类型追加对应的端口参数
-fn rewrite_start_command(command: &str, old: u16, new: u16, kind: &str) -> Option<String> {
-    if let Some(rewritten) = rewrite_port(command, old, new) {
-        return Some(rewritten);
+/// 结束监听指定端口的进程，并等待端口释放
+fn free_port(port: u16) -> Result<(), String> {
+    let self_pid = std::process::id();
+    for pid in listening_pids(port) {
+        if pid != self_pid {
+            process::kill_tree(pid);
+        }
     }
-    let lower = command.to_lowercase();
-    if lower.contains("spring-boot:run") {
-        return Some(format!(
-            "{command} -Dspring-boot.run.arguments=--server.port={new}"
-        ));
+    for _ in 0..20 {
+        if !port_in_use(port) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    if kind == "node" {
-        let args = if lower.trim_start().starts_with("yarn") {
-            format!("--port {new}")
-        } else {
-            format!("-- --port {new}")
-        };
-        return Some(format!("{command} {args}"));
-    }
-    if lower.contains("uvicorn") || lower.contains("flask run") {
-        return Some(format!("{command} --port {new}"));
-    }
-    if lower.contains("manage.py runserver") {
-        return Some(format!("{command} {new}"));
-    }
-    if lower.contains("dotnet run") {
-        return Some(format!("{command} --urls http://localhost:{new}"));
-    }
-    None
+    Err(format!("端口 {port} 已被占用，无法结束占用进程"))
 }
 
 #[tauri::command]
@@ -1018,22 +1018,24 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
-/// 获取本机在局域网中的 IPv4 地址，无法获取时回退到 localhost
+/// 获取本机局域网 IPv4 地址；不为局域网地址时返回 None
 #[tauri::command]
-fn get_lan_address() -> String {
-    let address = UdpSocket::bind("0.0.0.0:0")
+fn get_lan_address() -> Option<String> {
+    let ip = UdpSocket::bind("0.0.0.0:0")
         .and_then(|socket| {
             socket.connect("8.8.8.8:80")?;
             socket.local_addr()
         })
-        .map(|address| address.ip().to_string())
-        .unwrap_or_else(|_| "localhost".to_string());
-
-    if address == "0.0.0.0" {
-        "localhost".to_string()
-    } else {
-        address
-    }
+        .ok()?
+        .ip();
+    let std::net::IpAddr::V4(ip) = ip else {
+        return None;
+    };
+    let [a, b, ..] = ip.octets();
+    let is_lan = a == 10
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 168);
+    is_lan.then(|| ip.to_string())
 }
 
 #[tauri::command]
@@ -1146,9 +1148,11 @@ pub fn run() {
             list_projects,
             list_roots,
             remove_root,
+            reorder_roots,
             reorder_projects,
             list_running,
             read_project_log,
+            read_projects_logs,
             start_project,
             stop_project,
             restart_project,
