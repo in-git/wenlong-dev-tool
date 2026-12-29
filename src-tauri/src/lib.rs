@@ -93,7 +93,7 @@ fn scan_and_add(state: State<'_, AppState>, path: String) -> Result<AddOutcome, 
                 if existing.scripts.is_empty() && !project.scripts.is_empty() {
                     existing.scripts = project.scripts.clone();
                 }
-                if existing.port.is_none() {
+                if existing.port.is_none() || scanner::declared_port(&project.start_command, &project.scripts).is_some() {
                     existing.port = project.port;
                 }
                 if existing.kind == "java" {
@@ -403,9 +403,35 @@ fn start_inner(
         return Err("启动命令为空，请先设置启动命令".to_string());
     }
 
-    let desired_port = scanner::script_port(&chosen)
+    let explicit_port = scanner::script_port(&chosen)
         .or(port_hint)
-        .or(project.port);
+        .or_else(|| scanner::script_port_for_command(&chosen, &project.scripts));
+    let mut desired_port = explicit_port.or(project.port);
+    if let Some(port) = desired_port {
+        let active_ids: std::collections::HashSet<String> = state
+            .running
+            .lock()
+            .map(|running| running.keys().cloned().collect())
+            .unwrap_or_default();
+        let used_by_other = state
+            .projects
+            .lock()
+            .map(|projects| {
+                projects.iter().any(|item| {
+                    item.id != id
+                        && item.port == Some(port)
+                        && active_ids.contains(&item.id)
+                })
+            })
+            .unwrap_or(false);
+        if used_by_other {
+            if explicit_port.is_some() {
+                return Err(format!("端口 {port} 已被其他运行中的项目占用"));
+            }
+            // 历史端口记录可能来自日志误判，忽略后让服务按自身配置启动再从日志解析
+            desired_port = None;
+        }
+    }
     if let Some(port) = desired_port {
         ensure_port_free(app, id, port)?;
     }
@@ -1111,7 +1137,22 @@ pub fn run() {
             let config_dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&config_dir)?;
             let store = config_dir.join("projects.json");
-            let projects = process::load_projects(&store);
+            let mut projects = process::load_projects(&store);
+            // 修复历史版本从运行日志误判并持久化的端口
+            let mut repaired = false;
+            for project in &mut projects {
+                if let Some(port) =
+                    scanner::declared_port(&project.start_command, &project.scripts)
+                {
+                    if project.port != Some(port) {
+                        project.port = Some(port);
+                        repaired = true;
+                    }
+                }
+            }
+            if repaired {
+                process::save_projects(&store, &projects);
+            }
             let root_store = config_dir.join("roots.json");
             let roots = process::load_roots(&root_store);
 

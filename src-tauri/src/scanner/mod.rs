@@ -8,7 +8,7 @@ mod python;
 mod ruby;
 mod rust;
 
-pub(crate) use common::{command_available, script_port};
+pub(crate) use common::{command_available, script_port, script_port_for_command};
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -71,6 +71,11 @@ const SKIP_DIRS: &[&str] = &[
     "tmp",
     "temp",
 ];
+
+/// 命令或对应 script 显式声明的端口，优先级高于日志解析结果
+pub(crate) fn declared_port(command: &str, scripts: &[ScriptItem]) -> Option<u16> {
+    script_port(command).or_else(|| script_port_for_command(command, scripts))
+}
 
 pub fn scan(root: &Path) -> ScanResult {
     let mut result = ScanResult {

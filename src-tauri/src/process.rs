@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 const LOG_LIMIT: u64 = 2 * 1024 * 1024;
 /// 单次读取上限，避免日志爆发时一次性把大文件读入内存并拖慢界面
 const MAX_READ_BYTES: u64 = 64 * 1024;
-const MAX_LINES: usize = 200;
+const MAX_LINES: usize = 100;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -465,13 +465,29 @@ pub fn sync_port(app: &AppHandle, project_id: &str, port: u16) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    let active_command = state
+        .running
+        .lock()
+        .ok()
+        .and_then(|running| running.get(project_id).map(|entry| entry.command.clone()));
     let changed = if let Ok(mut projects) = state.projects.lock() {
         match projects.iter_mut().find(|project| project.id == project_id) {
-            Some(project) if project.port != Some(port) => {
-                project.port = Some(port);
-                true
+            Some(project) => {
+                let command = active_command.as_deref().unwrap_or(&project.start_command);
+                // 脚本已声明端口时，日志解析结果不得覆盖它
+                if let Some(declared) = crate::scanner::declared_port(command, &project.scripts) {
+                    if declared != port {
+                        return;
+                    }
+                }
+                if project.port != Some(port) {
+                    project.port = Some(port);
+                    true
+                } else {
+                    false
+                }
             }
-            _ => false,
+            None => false,
         }
     } else {
         false

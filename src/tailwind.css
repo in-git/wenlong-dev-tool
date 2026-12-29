@@ -159,15 +159,15 @@
     transform: none;
   }
 }
-@keyframes status-breath {
+@keyframes status-glow {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(52, 199, 89, 0);
-    transform: scale(1);
+    transform: scale(0.9);
+    opacity: 0.3;
   }
   50% {
-    box-shadow: 0 0 10px 1px rgba(52, 199, 89, 0.5);
-    transform: scale(1.06);
+    transform: scale(1.35);
+    opacity: 0.85;
   }
 }
 
@@ -223,10 +223,20 @@
 
 /* 运行状态的呼吸光晕与深色终端滚动条无法仅用工具类表达 */
 .status-breath {
-  animation: status-breath 2.2s ease-in-out infinite;
+  position: relative;
+}
+.status-breath::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(52, 199, 89, 0.55), transparent 70%);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: status-glow 2.2s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .status-breath {
+  .status-breath::before {
     animation: none;
   }
 }

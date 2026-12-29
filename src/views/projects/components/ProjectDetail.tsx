@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type UIEvent } from "react";
 import { Copy, ExternalLink, Info, Loader2, Play, Trash2, X } from "lucide-react";
 import { formatTime, kindMeta, projectLabel } from "../../../kinds";
 import type { LogLine, Project, RunState } from "../../../types";
@@ -67,10 +67,36 @@ export default function ProjectDetail({
   const [autoScroll, setAutoScroll] = useState(true);
   const [aliasDraft, setAliasDraft] = useState(project.alias ?? "");
   const { ref: termRef, onScroll } = useLogScroll(logs, autoScroll, onLoadMoreLogs);
+  const [viewport, setViewport] = useState({ top: 0, height: 400 });
+  const lastScrollSync = useRef(0);
+
+  useEffect(() => {
+    const el = termRef.current;
+    if (el) setViewport({ top: el.scrollTop, height: el.clientHeight || 400 });
+  }, [termRef]);
 
   useEffect(() => {
     setAliasDraft(project.alias ?? "");
   }, [project.id, project.alias]);
+
+  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    onScroll();
+    const el = event.currentTarget;
+    const now = performance.now();
+    if (now - lastScrollSync.current < 50) return;
+    lastScrollSync.current = now;
+    setViewport((prev) =>
+      Math.abs(prev.top - el.scrollTop) < LINE_H && prev.height === el.clientHeight
+        ? prev
+        : { top: el.scrollTop, height: el.clientHeight || 400 },
+    );
+  };
+
+  const start = Math.max(0, Math.floor(viewport.top / LINE_H) - OVERSCAN);
+  const end = Math.min(
+    logs.length,
+    Math.ceil((viewport.top + viewport.height) / LINE_H) + OVERSCAN,
+  );
 
   const commitAlias = () => {
     const trimmed = aliasDraft.trim();
@@ -99,7 +125,7 @@ export default function ProjectDetail({
     >
       <DialogContent
         showCloseButton={false}
-        overlayClassName="!top-[38px] !bg-[rgba(10,10,12,0.3)] !backdrop-blur-[6px]"
+        overlayClassName="!top-[38px] !bg-[rgba(10,10,12,0.42)]"
         className="!left-0 !top-[38px] !flex !h-[calc(100vh-38px)] !w-screen !max-h-none !animate-modal-in !flex-col !translate-x-0 !translate-y-0 !overflow-hidden !rounded-none !border-0 !bg-canvas !p-0 !shadow-none"
       >
         <DialogDescription className="sr-only">项目运行控制台</DialogDescription>
@@ -229,27 +255,37 @@ export default function ProjectDetail({
             <div
               className="terminal-scroll min-h-0 flex-1 overflow-auto px-[14px] py-2 font-mono text-[12px] leading-[1.55] text-[#e3e3e6] select-text"
               ref={termRef}
-              onScroll={onScroll}
+              onScroll={handleScroll}
             >
               {logs.length === 0 ? (
                 <div className="px-[2px] py-3 text-[#6e6e73]">
                   暂无输出，启动项目后显示运行日志
                 </div>
               ) : (
-                logs.map((log) => (
-                  <div key={log.seq} className={`flex h-[18px] items-center gap-2 ${log.stream}`}>
-                    <span className="shrink-0 tabular-nums text-[#5c5c61]">
-                      {formatTime(log.ts)}
-                    </span>
-                    <span
-                      className={`truncate whitespace-pre ${
-                        log.stream === "stderr" ? "text-[#ff9d97]" : ""
-                      }`}
+                <div
+                  style={{
+                    paddingTop: start * LINE_H,
+                    paddingBottom: (logs.length - end) * LINE_H,
+                  }}
+                >
+                  {logs.slice(start, end).map((log) => (
+                    <div
+                      key={log.seq}
+                      className={`flex h-[18px] items-center gap-2 ${log.stream}`}
                     >
-                      {log.line}
-                    </span>
-                  </div>
-                ))
+                      <span className="shrink-0 tabular-nums text-[#5c5c61]">
+                        {formatTime(log.ts)}
+                      </span>
+                      <span
+                        className={`truncate whitespace-pre ${
+                          log.stream === "stderr" ? "text-[#ff9d97]" : ""
+                        }`}
+                      >
+                        {log.line}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </section>
@@ -399,3 +435,6 @@ export default function ProjectDetail({
     </Dialog>
   );
 }
+
+const LINE_H = 18;
+const OVERSCAN = 20;

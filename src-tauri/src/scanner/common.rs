@@ -159,6 +159,23 @@ pub fn script_port(script: &str) -> Option<u16> {
     None
 }
 
+/// 从 `npm run dev` 这类命令中找到对应 script 显式声明的端口
+pub fn script_port_for_command(command: &str, scripts: &[ScriptItem]) -> Option<u16> {
+    let mut tokens = command.split_whitespace();
+    let pm = tokens.next()?;
+    if !matches!(pm, "npm" | "pnpm" | "yarn" | "bun") {
+        return None;
+    }
+    if tokens.clone().next().is_some_and(|token| token == "run") {
+        tokens.next();
+    }
+    let name = tokens.next()?;
+    scripts
+        .iter()
+        .find(|item| item.name == name)
+        .and_then(|item| item.port)
+}
+
 /// 读取 .env 中的 PORT
 pub fn env_port(dir: &Path) -> Option<u16> {
     for file in [".env", ".env.local", ".env.development"] {
@@ -225,4 +242,45 @@ pub fn localhost_port(text: &str) -> Option<u16> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script_port_for_command;
+    use crate::scanner::{declared_port, ScriptItem};
+
+    fn scripts() -> Vec<ScriptItem> {
+        vec![
+            ScriptItem {
+                name: "dev".to_string(),
+                command: "npm run dev".to_string(),
+                port: Some(17900),
+            },
+            ScriptItem {
+                name: "start".to_string(),
+                command: "npm run start".to_string(),
+                port: Some(3003),
+            },
+            ScriptItem {
+                name: "build".to_string(),
+                command: "npm run build".to_string(),
+                port: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn resolves_declared_script_port() {
+        let list = scripts();
+        assert_eq!(script_port_for_command("npm run dev", &list), Some(17900));
+        assert_eq!(script_port_for_command("npm run start", &list), Some(3003));
+        assert_eq!(script_port_for_command("yarn dev", &list), Some(17900));
+        assert_eq!(script_port_for_command("pnpm run dev", &list), Some(17900));
+        assert_eq!(script_port_for_command("npm run build", &list), None);
+        assert_eq!(
+            declared_port("next dev -p 44013", &list),
+            Some(44013)
+        );
+        assert_eq!(declared_port("npm run dev", &list), Some(17900));
+    }
 }

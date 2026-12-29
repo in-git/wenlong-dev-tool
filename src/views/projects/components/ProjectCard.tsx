@@ -1,11 +1,13 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { DraggableSyntheticListeners } from "@dnd-kit/core";
 import {
+  ChevronDown,
   Copy,
   FolderOpen,
   Globe,
   Info,
   Loader2,
+  Pin,
   Play,
   QrCode,
   RotateCw,
@@ -18,6 +20,12 @@ import type { LogLine, Project, RunState } from "../../../types";
 import Tip from "../../../components/Tip";
 import StatusIcon, { STATUS_META } from "../../../components/StatusIcon";
 import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../../../components/ui/dropdown-menu";
 import { getLanAddress } from "../../../api";
 import { useProjectShareUrl } from "../hooks/useProjectUrl";
 import { useLogScroll } from "../hooks/useLogScroll";
@@ -36,7 +44,8 @@ interface Props {
   onCopyPath: (project: Project) => void;
   onShowQr: (project: Project) => void;
   onRunScript: (id: string, command: string, port: number | null) => void;
-  onLoadMoreLogs: (id: string) => Promise<number>;
+  onPin: (project: Project) => void;
+  pinned?: boolean;
   dragListeners?: DraggableSyntheticListeners;
 }
 
@@ -54,7 +63,8 @@ function ProjectCard({
   onCopyPath,
   onShowQr,
   onRunScript,
-  onLoadMoreLogs,
+  onPin,
+  pinned = false,
   dragListeners,
 }: Props) {
   const meta = kindMeta(project.kind);
@@ -67,6 +77,8 @@ function ProjectCard({
   const stopped = status === "stopped";
   const shareUrl = useProjectShareUrl(project.port);
   const [lanIp, setLanIp] = useState<string | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const suppressSelectRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -78,23 +90,11 @@ function ProjectCard({
     };
   }, []);
 
-  const startedAt = run?.startedAt;
-  const [now, setNow] = useState(() => Date.now());
-  const loadMore = useCallback(() => onLoadMoreLogs(project.id), [onLoadMoreLogs, project.id]);
-  const { ref: consoleRef, onScroll } = useLogScroll(logs, running, loadMore);
-
-  useEffect(() => {
-    if (!startedAt) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
-
-  const duration = running && startedAt ? formatDuration(now - startedAt) : null;
+  const { ref: consoleRef, onScroll } = useLogScroll(logs, running, NO_LOAD_MORE);
   const command = run?.command || project.startCommand;
 
   const footBtn =
-    "grid size-7 shrink-0 place-items-center rounded-[8px] border-0 bg-transparent p-0 text-ink-2 transition-[background,color,filter] duration-[120ms] hover:bg-hover hover:text-ink disabled:opacity-50";
+    "flex size-7 shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent p-0 text-ink-2 transition-[background,color,filter] duration-[120ms] hover:bg-hover hover:text-ink disabled:opacity-50";
   const copyBtn =
     "grid size-[18px] shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 opacity-65 transition-[background,color,opacity] duration-[120ms] hover:bg-pill hover:text-accent hover:opacity-100";
 
@@ -108,11 +108,24 @@ function ProjectCard({
             : "border-line shadow-card"
       }`}
       data-status={status}
-      onClick={() => onSelect(project.id)}
+      onPointerDownCapture={() => {
+        if (!infoOpen) return;
+        suppressSelectRef.current = true;
+        window.setTimeout(() => {
+          suppressSelectRef.current = false;
+        }, 0);
+      }}
+      onClick={() => {
+        if (suppressSelectRef.current) {
+          suppressSelectRef.current = false;
+          return;
+        }
+        onSelect(project.id);
+      }}
     >
       <div
         {...dragListeners}
-        className="flex min-w-0 cursor-grab select-none items-center gap-2 px-[10px] py-2 active:cursor-grabbing"
+        className="flex min-w-0 select-none items-center gap-2 px-[10px] py-2"
       >
         <div
           className={`grid size-5 shrink-0 place-items-center rounded-[6px] text-[10px] font-bold tracking-[-0.02em] text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.28)] ${
@@ -130,18 +143,17 @@ function ProjectCard({
         >
           {projectLabel(project)}
         </h3>
-        <Popover>
+        <Popover open={infoOpen} onOpenChange={setInfoOpen}>
           <PopoverTrigger asChild>
             <button
               className="grid size-6 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink"
               aria-label="项目信息"
-              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
             >
               <Info size={15} />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start">
+          <PopoverContent side="bottom" align="end">
             <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
               <span
                 className="grid size-5 shrink-0 place-items-center rounded-[5px] text-[10px] font-bold text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.28)]"
@@ -216,21 +228,14 @@ function ProjectCard({
               >
                 cmd /C {command}
               </span>
-              {duration ? (
-                <span
-                  className="shrink-0 font-mono text-[11.5px] tabular-nums text-[#5be38a]"
-                  title="运行时长"
-                >
-                  {duration}
-                </span>
-              ) : null}
+              <Duration startedAt={run?.startedAt} active={running} />
             </div>
             <div
               className="terminal-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-2 font-mono text-[11.5px] leading-[18px] text-[#e7e9ed] select-text [scrollbar-color:rgba(255,255,255,0.22)_transparent] [scrollbar-width:thin]"
               ref={consoleRef}
               onScroll={onScroll}
             >
-              {logs.map((log) => (
+              {logs.slice(-CARD_LOG_LINES).map((log) => (
                 <div key={log.seq} className={`flex gap-2 ${log.stream}`}>
                   <span className="shrink-0 text-[#5c6470]">{formatTime(log.ts)}</span>
                   <span
@@ -266,7 +271,7 @@ function ProjectCard({
           <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-4">
             <Tip label="启动" placement="top">
               <button
-                className="grid size-[52px] place-items-center rounded-full border border-[rgba(255,255,255,0.18)] bg-[rgba(255,255,255,0.08)] pl-[3px] text-[rgba(255,255,255,0.82)] backdrop-blur-[8px] transition-all duration-150 hover:scale-[1.06] hover:border-transparent hover:bg-accent hover:text-white hover:shadow-[0_6px_20px_rgba(10,132,255,0.38)] active:scale-[0.98]"
+                className="grid size-[52px] place-items-center rounded-full border border-[rgba(255,255,255,0.18)] bg-[rgba(255,255,255,0.08)] pl-[3px] text-[rgba(255,255,255,0.82)] transition-all duration-150 hover:scale-[1.06] hover:border-transparent hover:bg-accent hover:text-white hover:shadow-[0_6px_20px_rgba(10,132,255,0.38)] active:scale-[0.98]"
                 aria-label="启动"
                 onClick={(event) => {
                   event.stopPropagation();
@@ -301,35 +306,50 @@ function ProjectCard({
               </button>
             </Tip>
             {project.kind === "node" && project.port ? (
-              <Popover>
-                <PopoverTrigger asChild>
+              <div className="flex items-center">
+                <Tip label="打开链接" placement="top">
                   <button
                     className={footBtn}
                     aria-label="打开链接"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenLink(project);
+                    }}
                   >
                     <Globe size={14} />
                   </button>
-                </PopoverTrigger>
-                <PopoverContent align="end" side="top" className="w-[220px] p-1">
-                  <button
-                    className="flex w-full items-center justify-between gap-3 rounded-[6px] border-0 bg-transparent px-2 py-[7px] text-left text-[12px] text-ink transition-colors hover:bg-hover"
-                    onClick={() => onOpenLink(project, `http://127.0.0.1:${project.port}`)}
-                  >
-                    <span>本地启动</span>
-                    <span className="font-mono text-[11px] text-ink-3">127.0.0.1</span>
-                  </button>
-                  <button
-                    className="flex w-full items-center justify-between gap-3 rounded-[6px] border-0 bg-transparent px-2 py-[7px] text-left text-[12px] text-ink transition-colors hover:bg-hover disabled:opacity-45"
-                    disabled={!lanIp}
-                    onClick={() => onOpenLink(project, `http://${lanIp}:${project.port}`)}
-                  >
-                    <span>局域网启动</span>
-                    <span className="font-mono text-[11px] text-ink-3">{lanIp ?? "不可用"}</span>
-                  </button>
-                </PopoverContent>
-              </Popover>
+                </Tip>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      className="flex h-7 w-[16px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent p-0 text-ink-2 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink"
+                      aria-label="选择打开方式"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <ChevronDown size={10} />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="bottom" align="start" className="w-[230px]">
+                    <DropdownMenuItem
+                      onSelect={() => onOpenLink(project, `http://localhost:${project.port}`)}
+                    >
+                      <span>本地在线</span>
+                      <span className="font-mono text-[11px] text-ink-3">
+                        localhost:{project.port}
+                      </span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={!lanIp}
+                      onSelect={() => onOpenLink(project, `http://${lanIp}:${project.port}`)}
+                    >
+                      <span>局域网在线</span>
+                      <span className="font-mono text-[11px] text-ink-3">
+                        {lanIp ? `${lanIp}:${project.port}` : "不可用"}
+                      </span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             ) : null}
             {shareUrl && status === "running" && run?.ready ? (
               <Tip label="查看链接二维码" placement="top">
@@ -351,30 +371,52 @@ function ProjectCard({
         ) : null}
 
         {project.scripts.length > 0 ? (
-          <select
-            className="h-7 min-w-0 max-w-[150px] cursor-pointer rounded-[8px] border border-line bg-surface px-2 font-sans text-[11.5px] text-ink-2 outline-none transition-[border-color,box-shadow] duration-[120ms] hover:border-line-strong focus:border-accent focus:shadow-[0_0_0_3px_var(--wl-accent-soft)] disabled:cursor-default disabled:opacity-50"
-            value=""
-            disabled={busy}
-            aria-label="启动脚本"
-            onChange={(event) => {
-              const target = project.scripts.find((item) => item.name === event.target.value);
-              if (target) onRunScript(project.id, target.command, target.port);
-            }}
-          >
-            <option value="" disabled>
-              启动脚本
-            </option>
-            {project.scripts.map((item) => (
-              <option key={item.name} value={item.name}>
-                {item.name}
-                {item.port ? ` · :${item.port}` : ""}
-              </option>
-            ))}
-          </select>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                className="flex h-7 min-w-0 max-w-[150px] cursor-pointer items-center gap-1 rounded-[8px] border border-line bg-surface px-2 font-sans text-[11.5px] text-ink-2 outline-none transition-[border-color,box-shadow] duration-[120ms] hover:border-line-strong focus:border-accent focus:shadow-[0_0_0_3px_var(--wl-accent-soft)] data-[state=open]:border-accent disabled:cursor-default disabled:opacity-50"
+                disabled={busy}
+                aria-label="启动脚本"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span className="min-w-0 truncate">启动脚本</span>
+                <ChevronDown size={11} className="shrink-0 text-ink-3" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              side="top"
+              className="max-h-[240px] w-[220px] overflow-y-auto"
+            >
+              {project.scripts.map((item) => (
+                <DropdownMenuItem
+                  key={item.name}
+                  onSelect={() => onRunScript(project.id, item.command, item.port)}
+                >
+                  <span className="min-w-0 truncate">{item.name}</span>
+                  {item.port ? (
+                    <span className="shrink-0 font-mono text-[11px] text-ink-3">:{item.port}</span>
+                  ) : null}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
 
         <span className="flex-1" />
 
+        <Tip label={pinned ? "已置顶" : "置顶"} placement="top">
+          <button
+            className={`${footBtn} ${
+              pinned ? "text-accent disabled:opacity-100" : stopped ? "text-ink-3" : ""
+            }`}
+            disabled={pinned}
+            aria-label="置顶"
+            onClick={() => onPin(project)}
+          >
+            <Pin size={14} fill={pinned ? "currentColor" : "none"} />
+          </button>
+        </Tip>
         <Tip label="打开目录" placement="top">
           <button className={`${footBtn} ${stopped ? "text-ink-3" : ""}`} onClick={() => onReveal(project)}>
             <FolderOpen size={14} />
@@ -394,6 +436,36 @@ function ProjectCard({
 }
 
 export default memo(ProjectCard);
+
+const CARD_LOG_LINES = 120;
+const NO_LOAD_MORE = () => Promise.resolve(0);
+
+const Duration = memo(function Duration({
+  startedAt,
+  active,
+}: {
+  startedAt?: number;
+  active: boolean;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!active || !startedAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active, startedAt]);
+
+  if (!active || !startedAt) return null;
+  return (
+    <span
+      className="shrink-0 font-mono text-[11.5px] tabular-nums text-[#5be38a]"
+      title="运行时长"
+    >
+      {formatDuration(now - startedAt)}
+    </span>
+  );
+});
 
 function formatDuration(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));

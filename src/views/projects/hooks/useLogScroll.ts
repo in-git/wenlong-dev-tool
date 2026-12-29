@@ -10,6 +10,9 @@ export function useLogScroll(
   const stick = useRef(true);
   const loading = useRef(false);
   const pendingHeight = useRef<number | null>(null);
+  const lastCount = useRef(0);
+  const autoScrollRef = useRef(autoScroll);
+  autoScrollRef.current = autoScroll;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -18,12 +21,15 @@ export function useLogScroll(
       el.scrollTop += el.scrollHeight - pendingHeight.current;
       pendingHeight.current = null;
       loading.current = false;
+      lastCount.current = logs.length;
       return;
     }
-    if (stick.current && autoScroll) {
+    if (logs.length === lastCount.current) return;
+    lastCount.current = logs.length;
+    if (stick.current && autoScrollRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [logs, autoScroll]);
+  }, [logs]);
 
   const onScroll = useCallback(() => {
     const el = ref.current;

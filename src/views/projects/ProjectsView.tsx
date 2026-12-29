@@ -50,7 +50,7 @@ const EMPTY_LOGS: LogLine[] = [];
 
 type CardHandlers = Omit<
   ComponentProps<typeof ProjectCard>,
-  "project" | "run" | "logs" | "dragListeners"
+  "project" | "run" | "logs" | "dragListeners" | "pinned"
 >;
 
 export default function ProjectsView() {
@@ -71,6 +71,7 @@ export default function ProjectsView() {
     runs,
     logs,
     loadMoreLogs,
+    setLogFocus,
     scanning,
     addPaths,
     rescan,
@@ -363,8 +364,29 @@ export default function ProjectsView() {
   }, [selectedFolder, projects]);
 
   const selectedProject = projects.find((project) => project.id === selected) ?? null;
+
+  useEffect(() => {
+    setLogFocus([
+      ...visible.map((project) => project.id),
+      ...(selectedProject ? [selectedProject.id] : []),
+      ...(selectedFolderGroup?.projects.map((project) => project.id) ?? []),
+    ]);
+  }, [visible, selectedProject, selectedFolderGroup, setLogFocus]);
+
   const allStarted =
     projects.length > 0 && projects.every((project) => isActive(runs[project.id]));
+  const pinProject = useCallback(
+    (project: Project) => {
+      if (projects[0]?.id === project.id) return;
+      const ids = [
+        project.id,
+        ...projects.filter((item) => item.id !== project.id).map((item) => item.id),
+      ];
+      void reorder(ids);
+    },
+    [projects, reorder],
+  );
+
   const cardHandlers = useMemo<CardHandlers>(
     () => ({
       onSelect: setSelected,
@@ -372,14 +394,14 @@ export default function ProjectsView() {
       onStop: (id) => void stop(id),
       onRestart: (id) => void restart(id),
       onRemove: requestRemove,
-      onOpenLink: (project) => void openLink(project),
+      onOpenLink: (project, url) => void openLink(project, url),
       onReveal: (project) => void openInExplorer(project.path),
       onCopyPath: copyPath,
       onShowQr: (project) => setQrProject(project),
       onRunScript: (id, command, port) => void runScript(id, command, port),
-      onLoadMoreLogs: (id) => loadMoreLogs(id),
+      onPin: pinProject,
     }),
-    [start, stop, restart, requestRemove, openLink, copyPath, runScript, loadMoreLogs],
+    [start, stop, restart, requestRemove, openLink, copyPath, runScript, pinProject],
   );
 
   return (
@@ -500,6 +522,7 @@ export default function ProjectsView() {
                       project={project}
                       run={runs[project.id]}
                       logs={logs[project.id] ?? EMPTY_LOGS}
+                      pinned={projects[0]?.id === project.id}
                       handlers={cardHandlers}
                     />
                   ))}
@@ -618,12 +641,14 @@ const SortableItem = memo(function SortableItem({
   project,
   run,
   logs,
+  pinned,
   handlers,
 }: {
   id: string;
   project: Project;
   run?: RunState;
   logs: LogLine[];
+  pinned: boolean;
   handlers: CardHandlers;
 }) {
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
@@ -640,6 +665,7 @@ const SortableItem = memo(function SortableItem({
         project={project}
         run={run}
         logs={logs}
+        pinned={pinned}
         dragListeners={listeners}
         {...handlers}
       />

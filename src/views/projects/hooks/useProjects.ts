@@ -26,8 +26,21 @@ export type Notify = (text: string, tone?: "ok" | "error") => void;
 export const isActive = (state?: RunState) =>
   state?.status === "running" || state?.status === "starting" || state?.status === "stopping";
 
+function declaredPort(project: Project, command?: string): number | null {
+  const tokens = (command || project.startCommand).trim().split(/\s+/);
+  if (!["npm", "pnpm", "yarn", "bun"].includes(tokens[0])) return null;
+  const name =
+    tokens[1] === "run"
+      ? tokens[2]
+      : tokens[0] === "npm"
+        ? undefined
+        : tokens[1];
+  if (!name) return null;
+  return project.scripts.find((item) => item.name === name)?.port ?? null;
+}
+
 const LOG_PAGE_LINES = 120;
-const LOG_MAX_LINES = 6000;
+const LOG_MAX_LINES = 800;
 let logSeq = 0;
 
 interface LogCursorState {
@@ -59,6 +72,9 @@ export function useProjects(notify: Notify) {
   const logOffsets = useRef<Record<string, LogCursorState>>({});
   const logTailState = useRef<Record<string, "loading" | "ready">>({});
   const loadingHistory = useRef<Set<string>>(new Set());
+  const logLengths = useRef<Record<string, number>>({});
+  const logFocus = useRef<Set<string> | null>(null);
+  const [logFocusKey, setLogFocusKey] = useState("");
   const scanState = useRef({ inFlight: false, path: "", at: 0 });
   const projectsRef = useRef<Project[]>([]);
   const runsRef = useRef<Record<string, RunState>>({});
@@ -128,6 +144,25 @@ export function useProjects(notify: Notify) {
         }
       }
 
+      if (status === "stopped" || status === "error") {
+        logLengths.current[id] = Math.min(logLengths.current[id] ?? 0, 100);
+        setLogs((prev) => {
+          const list = prev[id];
+          if (!list || list.length <= 100) return prev;
+          return { ...prev, [id]: list.slice(-100) };
+        });
+        const cursor = logOffsets.current[id];
+        if (cursor) {
+          logOffsets.current[id] = {
+            ...cursor,
+            startOut: cursor.out,
+            startErr: cursor.err,
+            hasMore: false,
+          };
+        }
+        delete logTailState.current[id];
+      }
+
       setRuns((prev) => {
         const before = prev[id];
         const ended = status === "stopped" || status === "error";
@@ -159,6 +194,7 @@ export function useProjects(notify: Notify) {
         hasMore: page.hasMore,
       };
       const lines = parseLogLines(page.out, page.err, Date.now());
+      logLengths.current[id] = lines.length;
       if (lines.length > 0) {
         setLogs((prev) => ({ ...prev, [id]: lines }));
       }
@@ -188,7 +224,16 @@ export function useProjects(notify: Notify) {
       };
       const lines = parseLogLines(page.out, page.err, Date.now());
       if (lines.length > 0) {
-        setLogs((prev) => ({ ...prev, [id]: [...lines, ...(prev[id] ?? [])] }));
+        const total = (logLengths.current[id] ?? 0) + lines.length;
+        const capped = total > LOG_MAX_LINES;
+        logLengths.current[id] = capped ? LOG_MAX_LINES : total;
+        setLogs((prev) => {
+          const merged = [...lines, ...(prev[id] ?? [])];
+          return { ...prev, [id]: capped ? merged.slice(merged.length - LOG_MAX_LINES) : merged };
+        });
+        if (capped) {
+          logOffsets.current[id] = { ...logOffsets.current[id], hasMore: false };
+        }
       }
       return lines.length;
     } catch {
@@ -198,12 +243,19 @@ export function useProjects(notify: Notify) {
     }
   }, []);
 
+  const setLogFocus = useCallback((ids: string[]) => {
+    const unique = [...new Set(ids)].sort();
+    const key = unique.join("|");
+    setLogFocusKey((prev) => (prev === key ? prev : key));
+    logFocus.current = new Set(unique);
+  }, []);
+
   // 日志读取落盘文件：初始只加载最后一页，向上滚动时按需加载更早内容
   useEffect(() => {
     let stopped = false;
     let timer: number | undefined;
     let inFlight = false;
-    let delay = 300;
+    let delay = 500;
 
     const pull = async () => {
       if (inFlight || stopped || document.hidden) return;
@@ -214,9 +266,17 @@ export function useProjects(notify: Notify) {
           void loadTail(id);
         }
       }
-      const ids = allIds.filter((id) => logTailState.current[id] === "ready");
+      const focus = logFocus.current;
+      const ids = allIds.filter((id) => {
+        if (logTailState.current[id] !== "ready") return false;
+        const status = runsRef.current[id]?.status;
+        const active = status === "running" || status === "starting" || status === "installing";
+        if (!active) return false;
+        if (status === "running" && focus !== null) return focus.has(id);
+        return true;
+      });
       if (ids.length === 0) {
-        delay = 300;
+        delay = 3000;
         schedule();
         return;
       }
@@ -256,6 +316,10 @@ export function useProjects(notify: Notify) {
         }
 
         if (gotLines) {
+          for (const [id, lines] of Object.entries(updates)) {
+            const total = (logLengths.current[id] ?? 0) + lines.length;
+            logLengths.current[id] = Math.min(total, LOG_MAX_LINES);
+          }
           setLogs((prev) => {
             const next = { ...prev };
             for (const [id, lines] of Object.entries(updates)) {
@@ -273,6 +337,8 @@ export function useProjects(notify: Notify) {
             const next = prev.map((item) => {
               const port = portMap.get(item.id);
               if (port === undefined || item.port === port) return item;
+              const declared = declaredPort(item, runsRef.current[item.id]?.command ?? undefined);
+              if (declared !== null && declared !== port) return item;
               changed = true;
               return { ...item, port };
             });
@@ -291,7 +357,7 @@ export function useProjects(notify: Notify) {
             return changed ? next : prev;
           });
         }
-        delay = gotLines ? 300 : Math.min(delay * 2, 3000);
+        delay = gotLines ? 500 : Math.min(delay * 2, 3000);
       } catch {
         delay = Math.min(delay * 2, 3000);
       } finally {
@@ -315,7 +381,7 @@ export function useProjects(notify: Notify) {
           timer = undefined;
         }
       } else {
-        delay = 300;
+        delay = 500;
         schedule();
       }
     };
@@ -327,7 +393,7 @@ export function useProjects(notify: Notify) {
       document.removeEventListener("visibilitychange", onVisibility);
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [loadTail]);
+  }, [loadTail, logFocusKey]);
 
   const addPaths = useCallback(
     async (paths: string[]) => {
@@ -382,6 +448,7 @@ export function useProjects(notify: Notify) {
     for (const id of ids) {
       delete logOffsets.current[id];
       delete logTailState.current[id];
+      delete logLengths.current[id];
     }
     return ids;
   }, []);
@@ -599,6 +666,7 @@ export function useProjects(notify: Notify) {
     });
     delete logOffsets.current[id];
     delete logTailState.current[id];
+    delete logLengths.current[id];
   }, []);
 
   const setAlias = useCallback(async (id: string, alias: string | null) => {
@@ -609,6 +677,7 @@ export function useProjects(notify: Notify) {
   }, []);
 
   const clearLogs = useCallback((id: string) => {
+    logLengths.current[id] = 0;
     setLogs((prev) => ({ ...prev, [id]: [] }));
     const cursor = logOffsets.current[id];
     if (cursor) {
@@ -631,6 +700,7 @@ export function useProjects(notify: Notify) {
     runs,
     logs,
     loadMoreLogs,
+    setLogFocus,
     scanning,
     addPaths,
     removeRootPath,

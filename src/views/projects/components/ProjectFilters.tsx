@@ -153,53 +153,55 @@ const SortableFolder = memo(function SortableFolder({
   return (
     <div
       ref={setNodeRef}
-      className="group/nav relative flex touch-none items-center"
+      className={`group/nav flex touch-none items-center rounded-[7px] transition-[background] duration-[120ms] ${
+        active ? "bg-pill" : "hover:bg-hover"
+      }`}
       style={style}
       {...attributes}
       {...listeners}
     >
       <button
-        className={`flex h-[30px] min-w-0 flex-1 cursor-grab items-center gap-2 rounded-[7px] border-0 bg-transparent px-2 pr-[50px] text-left text-[13px] transition-[background,color] duration-[120ms] active:cursor-grabbing ${
-          active
-            ? "bg-accent-soft font-medium text-accent [&_svg]:text-accent"
-            : "text-ink hover:bg-hover"
+        className={`flex h-[30px] min-w-0 flex-1 items-center gap-2 border-0 bg-transparent pl-2 pr-0 text-left text-[13px] ${
+          active ? "font-medium text-ink" : "text-ink"
         }`}
         onClick={onSelect}
         title={root}
       >
-        <Folder size={15} strokeWidth={1.9} />
+        <Folder
+          size={15}
+          strokeWidth={1.9}
+          className={`shrink-0 ${active ? "text-accent" : "text-ink-2"}`}
+        />
         <span className="min-w-0 truncate">{folderName(root)}</span>
+      </button>
+      <div className="grid h-[30px] w-[52px] shrink-0 place-items-center">
         <span
-          className={`ml-auto text-[11px] tabular-nums ${active ? "text-accent" : "text-ink-3"}`}
+          className={`col-start-1 row-start-1 justify-self-end pr-[6px] text-[11px] tabular-nums transition-opacity duration-[120ms] group-hover/nav:opacity-0 group-focus-within/nav:opacity-0 ${
+            active ? "text-ink-2" : "text-ink-3"
+          }`}
         >
           {count}
         </span>
-      </button>
-      <div
-        className={`absolute right-1 top-0 flex h-[30px] items-center gap-[2px] pl-[6px] opacity-35 transition-opacity duration-[120ms] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 ${
-          active
-            ? "bg-[linear-gradient(90deg,transparent,var(--wl-accent-soft)_20%)]"
-            : "bg-[linear-gradient(90deg,transparent,var(--wl-sidebar)_20%)]"
-        }`}
-      >
-        <Tip label="文件夹详情" placement="right">
-          <button
-            className="grid size-[22px] place-items-center rounded-[5px] border-0 bg-transparent p-0 text-ink-3 hover:bg-hover hover:text-ink"
-            onClick={onOpen}
-            aria-label="文件夹详情"
-          >
-            <Info size={12} />
-          </button>
-        </Tip>
-        <Tip label="移除文件夹" placement="right">
-          <button
-            className="grid size-[22px] place-items-center rounded-[5px] border-0 bg-transparent p-0 text-ink-3 hover:bg-hover hover:text-red"
-            onClick={onRemove}
-            aria-label="移除文件夹"
-          >
-            <Trash2 size={12} />
-          </button>
-        </Tip>
+        <div className="col-start-1 row-start-1 flex items-center gap-[2px] pr-1 opacity-0 transition-opacity duration-[120ms] group-hover/nav:opacity-100 group-focus-within/nav:opacity-100">
+          <Tip label="文件夹详情" placement="right">
+            <button
+              className="grid size-[22px] place-items-center rounded-[5px] border-0 bg-transparent p-0 text-ink-3 hover:bg-hover hover:text-ink"
+              onClick={onOpen}
+              aria-label="文件夹详情"
+            >
+              <Info size={12} />
+            </button>
+          </Tip>
+          <Tip label="移除文件夹" placement="right">
+            <button
+              className="grid size-[22px] place-items-center rounded-[5px] border-0 bg-transparent p-0 text-ink-3 hover:bg-hover hover:text-red"
+              onClick={onRemove}
+              aria-label="移除文件夹"
+            >
+              <Trash2 size={12} />
+            </button>
+          </Tip>
+        </div>
       </div>
     </div>
   );
