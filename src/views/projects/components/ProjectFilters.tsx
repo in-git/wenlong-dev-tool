@@ -1,4 +1,14 @@
-import { memo } from "react";
+import { memo, useCallback, type CSSProperties } from "react";
+import {
+  closestCenter,
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { Folder, FolderPlus, Info, PanelLeftClose, Trash2 } from "lucide-react";
 import Tip from "../../../components/Tip";
 import { folderName, normalizePath } from "../../../kinds";
@@ -11,6 +21,7 @@ interface Props {
   onOpenRoot: (root: string) => void;
   onRemoveRoot: (root: string) => void;
   onAddFolder: () => void;
+  onReorderRoots: (roots: string[]) => void;
   onCollapse: () => void;
 }
 
@@ -22,8 +33,25 @@ export default function ProjectFilters({
   onOpenRoot,
   onRemoveRoot,
   onAddFolder,
+  onReorderRoots,
   onCollapse,
 }: Props) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+  );
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) return;
+      const oldIndex = roots.indexOf(String(active.id));
+      const newIndex = roots.indexOf(String(over.id));
+      if (oldIndex < 0 || newIndex < 0) return;
+      onReorderRoots(arrayMove(roots, oldIndex, newIndex));
+    },
+    [roots, onReorderRoots],
+  );
+
   return (
     <aside className="sidebar">
       <div className="side-header side-section">
@@ -42,19 +70,27 @@ export default function ProjectFilters({
         </div>
       </div>
 
-      <nav className="nav side-folders">
-        {roots.map((root) => (
-          <FolderItem
-            key={root}
-            root={root}
-            active={selectedRoot === root}
-            count={rootCounts[normalizePath(root).toLowerCase()] ?? 0}
-            onSelect={() => onSelectRoot(root)}
-            onOpen={() => onOpenRoot(root)}
-            onRemove={() => onRemoveRoot(root)}
-          />
-        ))}
-      </nav>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragEnd={handleDragEnd}
+      >
+        <SortableContext items={roots} strategy={verticalListSortingStrategy}>
+          <nav className="nav side-folders">
+            {roots.map((root) => (
+              <SortableFolder
+                key={root}
+                root={root}
+                active={selectedRoot === root}
+                count={rootCounts[normalizePath(root).toLowerCase()] ?? 0}
+                onSelect={() => onSelectRoot(root)}
+                onOpen={() => onOpenRoot(root)}
+                onRemove={() => onRemoveRoot(root)}
+              />
+            ))}
+          </nav>
+        </SortableContext>
+      </DndContext>
 
       <div className="sidebar-footer">
         <span>版本 0.1.0</span>
@@ -63,7 +99,7 @@ export default function ProjectFilters({
   );
 }
 
-const FolderItem = memo(function FolderItem({
+const SortableFolder = memo(function SortableFolder({
   root,
   active,
   count,
@@ -78,8 +114,29 @@ const FolderItem = memo(function FolderItem({
   onOpen: () => void;
   onRemove: () => void;
 }) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: root });
+
+  const style: CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.55 : undefined,
+  };
+
   return (
-    <div className={`nav-folder${active ? " active" : ""}`}>
+    <div
+      ref={setNodeRef}
+      className={`nav-folder${active ? " active" : ""}`}
+      style={style}
+      {...attributes}
+      {...listeners}
+    >
       <button className={`nav-item${active ? " active" : ""}`} onClick={onSelect} title={root}>
         <Folder size={15} strokeWidth={1.9} />
         <span className="nav-label">{folderName(root)}</span>

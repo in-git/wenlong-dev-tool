@@ -79,6 +79,7 @@ export default function ProjectsView() {
     startAll,
     stopAll,
     reorder,
+    reorderRoots,
     remove,
     setAlias,
     removeRootPath,
@@ -387,6 +388,7 @@ export default function ProjectsView() {
           onOpenRoot={setSelectedFolder}
           onRemoveRoot={requestRemoveRoot}
           onAddFolder={() => void pickFolder()}
+          onReorderRoots={(nextRoots) => void reorderRoots(nextRoots)}
           onCollapse={() => setSidebarCollapsed(true)}
         />
       ) : null}
