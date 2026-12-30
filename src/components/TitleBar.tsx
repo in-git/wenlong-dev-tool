@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, X } from "lucide-react";
+import logo from "../assets/logo.png";
 
 export default function TitleBar() {
   const win = getCurrentWindow();
@@ -9,11 +10,17 @@ export default function TitleBar() {
       className="z-30 flex h-[38px] shrink-0 items-center border-b border-line bg-titlebar px-3"
       data-tauri-drag-region
     >
-      <div
-        className="flex-1 text-left text-[13px] font-semibold tracking-[0.01em] text-ink-2"
-        data-tauri-drag-region
-      >
-        文龙项目管理器
+      <div className="flex flex-1 items-center gap-2 text-left" data-tauri-drag-region>
+        <img
+          src={logo}
+          alt=""
+          className="size-[22px] select-none"
+          draggable={false}
+          data-tauri-drag-region
+        />
+        <span className="text-[13px] font-semibold tracking-[0.01em] text-ink-2">
+          文龙项目管理器
+        </span>
       </div>
       <div className="group flex w-[70px] justify-end gap-2">
         <button
