@@ -21,7 +21,17 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { FolderPlus, Loader2, PanelLeftOpen, Play, RefreshCw, Settings, Square } from "lucide-react";
+import {
+  FolderPlus,
+  Loader2,
+  PanelLeftOpen,
+  Play,
+  RefreshCw,
+  Search,
+  Settings,
+  Square,
+  X,
+} from "lucide-react";
 import { getProjectUrl, openInExplorer } from "../../api";
 import {
   folderName,
@@ -37,6 +47,7 @@ import ProjectCard from "./components/ProjectCard";
 import ProjectDetail from "./components/ProjectDetail";
 import ProjectFilters from "./components/ProjectFilters";
 import EmptyState from "./components/EmptyState";
+import AliasDialog from "./components/AliasDialog";
 import QrDialog from "./components/QrDialog";
 import ConfirmDialog from "./components/ConfirmDialog";
 import SettingsDialog from "./components/SettingsDialog";
@@ -97,6 +108,8 @@ export default function ProjectsView() {
   }, [sidebarCollapsed]);
 
   const [statusFilter, setStatusFilter] = useState<"all" | "running" | "stopped">("all");
+  const [query, setQuery] = useState("");
+  const [aliasTarget, setAliasTarget] = useState<Project | null>(null);
   const [selectedRoot, setSelectedRoot] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -329,14 +342,15 @@ export default function ProjectsView() {
 
   const visible = useMemo(
     () =>
-      rootProjects.filter((project) =>
-        statusFilter === "all"
-          ? true
-          : statusFilter === "running"
-            ? isRunning(project.id)
-            : !isRunning(project.id),
+      rootProjects.filter(
+        (project) =>
+          (statusFilter === "all"
+            ? true
+            : statusFilter === "running"
+              ? isRunning(project.id)
+              : !isRunning(project.id)) && matchesQuery(project, query),
       ),
-    [rootProjects, statusFilter, isRunning],
+    [rootProjects, statusFilter, isRunning, query],
   );
 
   const visibleIds = useMemo(() => visible.map((project) => project.id), [visible]);
@@ -401,6 +415,7 @@ export default function ProjectsView() {
       onShowQr: (project) => setQrProject(project),
       onRunScript: (id, command, port) => void runScript(id, command, port),
       onPin: pinProject,
+      onEditAlias: setAliasTarget,
     }),
     [start, stop, restart, requestRemove, openLink, copyPath, runScript, pinProject],
   );
@@ -463,6 +478,25 @@ export default function ProjectsView() {
             </div>
           </div>
           <div className="flex items-center gap-[6px]">
+            <div className="flex h-7 w-[170px] items-center gap-1 rounded-[7px] border border-line-strong bg-surface px-2 focus-within:border-accent">
+              <Search size={13} className="shrink-0 text-ink-3" />
+              <input
+                className="min-w-0 flex-1 border-0 bg-transparent p-0 font-sans text-[12px] text-ink outline-none placeholder:text-ink-3"
+                value={query}
+                placeholder="搜索项目"
+                aria-label="搜索项目"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {query ? (
+                <button
+                  className="grid size-4 shrink-0 place-items-center rounded-[4px] border-0 bg-transparent p-0 text-ink-3 hover:text-ink"
+                  onClick={() => setQuery("")}
+                  aria-label="清空搜索"
+                >
+                  <X size={12} />
+                </button>
+              ) : null}
+            </div>
             {!allStarted ? (
               <Tip label="一键启动" placement="bottom">
                 <button
@@ -599,6 +633,14 @@ export default function ProjectsView() {
         />
       ) : null}
 
+      <AliasDialog
+        project={aliasTarget}
+        onClose={() => setAliasTarget(null)}
+        onSave={(project, alias) =>
+          void setAlias(project.id, alias).catch((error) => notify(String(error), "error"))
+        }
+      />
+
       <QrDialog project={qrProject} onClose={() => setQrProject(null)} />
 
       <SettingsDialog
@@ -677,3 +719,32 @@ const SortableItem = memo(function SortableItem({
     </div>
   );
 });
+
+function isSubsequence(needle: string, haystack: string): boolean {
+  let index = 0;
+  for (const char of haystack) {
+    if (char === needle[index]) index += 1;
+    if (index === needle.length) return true;
+  }
+  return false;
+}
+
+function matchesQuery(project: Project, query: string): boolean {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = [
+    project.name,
+    project.alias ?? "",
+    project.path,
+    project.kind,
+    project.framework ?? "",
+    project.description ?? "",
+    project.port ? String(project.port) : "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  return tokens.every(
+    (token) =>
+      haystack.includes(token) || (token.length > 1 && isSubsequence(token, haystack)),
+  );
+}

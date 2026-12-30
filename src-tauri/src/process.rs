@@ -1,4 +1,6 @@
 use crate::scanner::Project;
+use crate::storage;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -28,9 +30,7 @@ pub struct AppState {
     pub projects: Mutex<Vec<Project>>,
     pub running: Mutex<HashMap<String, ProcEntry>>,
     pub roots: Mutex<Vec<String>>,
-    pub store: Mutex<PathBuf>,
-    pub root_store: PathBuf,
-    pub running_store: PathBuf,
+    pub db: Mutex<Connection>,
 }
 
 #[derive(Serialize)]
@@ -493,8 +493,8 @@ pub fn sync_port(app: &AppHandle, project_id: &str, port: u16) {
         false
     };
     if changed {
-        if let (Ok(store), Ok(projects)) = (state.store.lock(), state.projects.lock()) {
-            save_projects(&store, &projects);
+        if let Ok(projects) = state.projects.lock() {
+            save_projects(&state.db, &projects);
         }
         let _ = app.emit(
             "project-port",
@@ -638,10 +638,11 @@ fn is_alive(pid: u32) -> bool {
     }
 }
 
-pub fn load_running(path: &Path) -> HashMap<String, ProcEntry> {
-    let stored: HashMap<String, ProcEntry> = fs::read_to_string(path)
+pub fn load_running(db: &Mutex<Connection>) -> HashMap<String, ProcEntry> {
+    let stored: HashMap<String, ProcEntry> = db
+        .lock()
         .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
+        .map(|conn| storage::load(&conn, "running"))
         .unwrap_or_default();
 
     #[cfg(windows)]
@@ -660,12 +661,9 @@ pub fn load_running(path: &Path) -> HashMap<String, ProcEntry> {
         .collect()
 }
 
-pub fn save_running(path: &Path, running: &HashMap<String, ProcEntry>) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(running) {
-        let _ = fs::write(path, text);
+pub fn save_running(db: &Mutex<Connection>, running: &HashMap<String, ProcEntry>) {
+    if let Ok(conn) = db.lock() {
+        storage::save(&conn, "running", running);
     }
 }
 
@@ -675,7 +673,7 @@ pub fn persist_running(state: &AppState) {
         .lock()
         .map(|running| running.clone())
         .unwrap_or_default();
-    save_running(&state.running_store, &snapshot);
+    save_running(&state.db, &snapshot);
 }
 
 pub fn persist_running_handle(app: &AppHandle) {
@@ -734,34 +732,28 @@ pub fn cleanup_logs(dir: &Path, alive: &HashMap<String, ProcEntry>) {
     }
 }
 
-pub fn load_projects(path: &Path) -> Vec<Project> {
-    fs::read_to_string(path)
+pub fn load_projects(db: &Mutex<Connection>) -> Vec<Project> {
+    db.lock()
         .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
+        .map(|conn| storage::load(&conn, "projects"))
         .unwrap_or_default()
 }
 
-pub fn save_projects(path: &Path, projects: &[Project]) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(projects) {
-        let _ = fs::write(path, text);
+pub fn save_projects(db: &Mutex<Connection>, projects: &[Project]) {
+    if let Ok(conn) = db.lock() {
+        storage::save(&conn, "projects", projects);
     }
 }
 
-pub fn load_roots(path: &Path) -> Vec<String> {
-    fs::read_to_string(path)
+pub fn load_roots(db: &Mutex<Connection>) -> Vec<String> {
+    db.lock()
         .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
+        .map(|conn| storage::load(&conn, "roots"))
         .unwrap_or_default()
 }
 
-pub fn save_roots(path: &Path, roots: &[String]) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(roots) {
-        let _ = fs::write(path, text);
+pub fn save_roots(db: &Mutex<Connection>, roots: &[String]) {
+    if let Ok(conn) = db.lock() {
+        storage::save(&conn, "roots", roots);
     }
 }

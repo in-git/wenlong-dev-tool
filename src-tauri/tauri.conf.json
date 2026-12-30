@@ -3,7 +3,7 @@
   "productName": "Wenlong Project Manager",
   "mainBinaryName": "wenlong-project-manager",
   "version": "0.1.0",
-  "identifier": "com.wenlong.project-manager",
+  "identifier": "com.wenlong.toolbox",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",

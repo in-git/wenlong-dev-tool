@@ -7,6 +7,7 @@ import {
   Globe,
   Info,
   Loader2,
+  Pencil,
   Pin,
   Play,
   QrCode,
@@ -45,6 +46,7 @@ interface Props {
   onShowQr: (project: Project) => void;
   onRunScript: (id: string, command: string, port: number | null) => void;
   onPin: (project: Project) => void;
+  onEditAlias: (project: Project) => void;
   pinned?: boolean;
   dragListeners?: DraggableSyntheticListeners;
 }
@@ -64,6 +66,7 @@ function ProjectCard({
   onShowQr,
   onRunScript,
   onPin,
+  onEditAlias,
   pinned = false,
   dragListeners,
 }: Props) {
@@ -143,6 +146,19 @@ function ProjectCard({
         >
           {projectLabel(project)}
         </h3>
+        <Tip label="编辑别名" placement="top">
+          <button
+            className="grid size-6 shrink-0 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink"
+            aria-label="编辑别名"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onEditAlias(project);
+            }}
+          >
+            <Pencil size={13} />
+          </button>
+        </Tip>
         <Popover open={infoOpen} onOpenChange={setInfoOpen}>
           <PopoverTrigger asChild>
             <button

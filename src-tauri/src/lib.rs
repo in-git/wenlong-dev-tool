@@ -1,6 +1,7 @@
 mod ports;
 mod process;
 mod scanner;
+mod storage;
 
 use process::{AppState, ProcEntry};
 use scanner::Project;
@@ -35,13 +36,11 @@ struct RunningInfo {
 }
 
 fn persist(state: &AppState) {
-    let path = state.store.lock().map(|value| value.clone()).ok();
-    let projects = state.projects.lock().map(|value| value.clone()).ok();
-    if let (Some(path), Some(projects)) = (path, projects) {
-        process::save_projects(&path, &projects);
+    if let Ok(projects) = state.projects.lock() {
+        process::save_projects(&state.db, &projects);
     }
     if let Ok(roots) = state.roots.lock() {
-        process::save_roots(&state.root_store, &roots);
+        process::save_roots(&state.db, &roots);
     }
 }
 
@@ -1115,6 +1114,15 @@ fn open_in_explorer(path: String) -> Result<(), String> {
     Ok(())
 }
 
+fn data_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("WENLONG_DATA_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    PathBuf::from(r"D:\data\wenlong-project-manager")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1130,10 +1138,10 @@ pub fn run() {
                 )?;
             }
 
-            let config_dir = app.path().app_config_dir()?;
-            std::fs::create_dir_all(&config_dir)?;
-            let store = config_dir.join("projects.json");
-            let mut projects = process::load_projects(&store);
+            let data_dir = data_dir();
+            fs::create_dir_all(&data_dir)?;
+            let db = Mutex::new(storage::open(&data_dir.join("app.db"))?);
+            let mut projects = process::load_projects(&db);
             // 修复历史版本从运行日志误判并持久化的端口
             let mut repaired = false;
             for project in &mut projects {
@@ -1147,17 +1155,15 @@ pub fn run() {
                 }
             }
             if repaired {
-                process::save_projects(&store, &projects);
+                process::save_projects(&db, &projects);
             }
-            let root_store = config_dir.join("roots.json");
-            let roots = process::load_roots(&root_store);
+            let roots = process::load_roots(&db);
 
-            let logs = config_dir.join("logs");
-            std::fs::create_dir_all(&logs)?;
-            let running_store = config_dir.join("running.json");
+            let logs = data_dir.join("logs");
+            fs::create_dir_all(&logs)?;
             // 接管上次退出后仍在运行的进程
-            let running = process::load_running(&running_store);
-            process::save_running(&running_store, &running);
+            let running = process::load_running(&db);
+            process::save_running(&db, &running);
             process::cleanup_logs(&logs, &running);
             let adopted: Vec<(String, u32)> = running
                 .iter()
@@ -1168,9 +1174,7 @@ pub fn run() {
                 projects: Mutex::new(projects),
                 running: Mutex::new(running),
                 roots: Mutex::new(roots),
-                store: Mutex::new(store),
-                root_store,
-                running_store,
+                db,
             });
 
             for (id, pid) in adopted {
