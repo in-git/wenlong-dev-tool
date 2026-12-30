@@ -24,14 +24,11 @@ import { CSS } from "@dnd-kit/utilities";
 import { FolderPlus, Loader2, PanelLeftOpen, Play, RefreshCw, Settings, Square } from "lucide-react";
 import { getProjectUrl, openInExplorer } from "../../api";
 import {
-  CATEGORY_META,
   folderName,
   formatTime,
-  matchCategory,
   normalizePath,
   pathUnder,
   projectLabel,
-  type CategoryKey,
 } from "../../kinds";
 import type { LogLine, Project, RunState } from "../../types";
 import Tip from "../../components/Tip";
@@ -99,7 +96,7 @@ export default function ProjectsView() {
     localStorage.setItem("wl-sidebar-collapsed", sidebarCollapsed ? "1" : "0");
   }, [sidebarCollapsed]);
 
-  const [category, setCategory] = useState<CategoryKey>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "running" | "stopped">("all");
   const [selectedRoot, setSelectedRoot] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -201,15 +198,16 @@ export default function ProjectsView() {
   }, [pendingRemoveRoot, removeRootPath, notify, selected, selectedFolder]);
 
   const openLink = useCallback(
-    async (project: Project, url?: string) => {
-      if (!project.port) return;
+    async (id: string, url?: string) => {
+      const project = projects.find((item) => item.id === id);
+      if (!project?.port) return;
       try {
-        await openUrl(url ?? (await getProjectUrl(project.port)));
+        await openUrl(url ?? (await getProjectUrl(project.port, project.basePath)));
       } catch (error) {
         notify(String(error), "error");
       }
     },
-    [notify],
+    [projects, notify],
   );
 
   const cleanModules = useCallback(
@@ -303,14 +301,6 @@ export default function ProjectsView() {
     return { running };
   }, [projects, runs]);
 
-  const categoryCounts = useMemo(() => {
-    const result = {} as Record<CategoryKey, number>;
-    for (const meta of CATEGORY_META) {
-      result[meta.key] = rootProjects.filter((project) => matchCategory(project, meta.key)).length;
-    }
-    return result;
-  }, [rootProjects]);
-
   const rootCounts = useMemo(() => {
     const result: Record<string, number> = {};
     for (const root of roots) result[normalizePath(root).toLowerCase()] = 0;
@@ -324,18 +314,30 @@ export default function ProjectsView() {
     return result;
   }, [projects, roots]);
 
-  const rank = useCallback(
-    (project: Project) => (isActive(runs[project.id]) ? 0 : 1),
+  const isRunning = useCallback(
+    (id: string) => {
+      const status = runs[id]?.status;
+      return (
+        status === "running" ||
+        status === "starting" ||
+        status === "installing" ||
+        status === "stopping"
+      );
+    },
     [runs],
   );
 
-  const visible = useMemo(() => {
-    const list =
-      category === "all"
-        ? rootProjects
-        : rootProjects.filter((project) => matchCategory(project, category));
-    return [...list].sort((a, b) => rank(a) - rank(b));
-  }, [rootProjects, category, rank]);
+  const visible = useMemo(
+    () =>
+      rootProjects.filter((project) =>
+        statusFilter === "all"
+          ? true
+          : statusFilter === "running"
+            ? isRunning(project.id)
+            : !isRunning(project.id),
+      ),
+    [rootProjects, statusFilter, isRunning],
+  );
 
   const visibleIds = useMemo(() => visible.map((project) => project.id), [visible]);
 
@@ -350,10 +352,9 @@ export default function ProjectsView() {
       const oldIndex = visibleIds.indexOf(String(active.id));
       const newIndex = visibleIds.indexOf(String(over.id));
       if (oldIndex < 0 || newIndex < 0) return;
-      if (rank(visible[oldIndex]) !== rank(visible[newIndex])) return;
       void reorder(arrayMove(visibleIds, oldIndex, newIndex));
     },
-    [visible, visibleIds, rank, reorder],
+    [visibleIds, reorder],
   );
 
   const selectedFolderGroup = useMemo(() => {
@@ -394,7 +395,7 @@ export default function ProjectsView() {
       onStop: (id) => void stop(id),
       onRestart: (id) => void restart(id),
       onRemove: requestRemove,
-      onOpenLink: (project, url) => void openLink(project, url),
+      onOpenLink: (id, url) => void openLink(id, url),
       onReveal: (project) => void openInExplorer(project.path),
       onCopyPath: copyPath,
       onShowQr: (project) => setQrProject(project),
@@ -440,19 +441,23 @@ export default function ProjectsView() {
               </Tip>
             ) : null}
             <div className="flex items-center gap-[2px] rounded-[8px] bg-pill p-[2px]">
-              {CATEGORY_META.filter(
-                (meta) => meta.key === "all" || categoryCounts[meta.key] > 0,
-              ).map((meta) => (
+              {(
+                [
+                  ["all", "全部"],
+                  ["running", "运行中"],
+                  ["stopped", "未启动"],
+                ] as const
+              ).map(([key, label]) => (
                 <button
-                  key={meta.key}
-                  className={`h-6 whitespace-nowrap rounded-[6px] border-0 bg-transparent px-[9px] text-[11.5px] font-medium transition-[background,color,box-shadow] duration-[120ms] hover:text-ink ${
-                    category === meta.key
-                      ? "bg-surface text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                      : "text-ink-2"
+                  key={key}
+                  className={`h-6 whitespace-nowrap rounded-[6px] border-0 px-[10px] text-[11.5px] font-semibold transition-[background,color,box-shadow] duration-[120ms] ${
+                    statusFilter === key
+                      ? "bg-accent text-white shadow-[0_1px_3px_rgba(0,122,255,0.4)]"
+                      : "bg-transparent text-ink-2 hover:text-ink"
                   }`}
-                  onClick={() => setCategory(meta.key)}
+                  onClick={() => setStatusFilter(key)}
                 >
-                  {meta.label}
+                  {label}
                 </button>
               ))}
             </div>
@@ -506,7 +511,7 @@ export default function ProjectsView() {
           {projects.length === 0 ? (
             <EmptyState onPick={() => void pickFolder()} />
           ) : visible.length === 0 ? (
-            <div className="py-20 text-center text-[13px] text-ink-3">该分类下暂无项目</div>
+            <div className="py-20 text-center text-[13px] text-ink-3">暂无项目</div>
           ) : (
             <DndContext
               sensors={sensors}
@@ -563,7 +568,7 @@ export default function ProjectsView() {
           onClose={() => setSelected(null)}
           onStart={() => void start(selectedProject.id)}
           onRunScript={(command, port) => void runScript(selectedProject.id, command, port)}
-          onOpenLink={() => void openLink(selectedProject)}
+          onOpenLink={() => void openLink(selectedProject.id)}
           onReveal={() => void openInExplorer(selectedProject.path)}
           onClearLogs={() => clearLogs(selectedProject.id)}
           onCopyLogs={() => copyLogs(logs[selectedProject.id] ?? [])}

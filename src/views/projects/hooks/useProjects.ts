@@ -119,9 +119,19 @@ export function useProjects(notify: Notify) {
     })();
   }, [notify]);
 
+  const applyProjectPort = useCallback((id: string, port: number) => {
+    if (projectsRef.current.find((project) => project.id === id)?.port === port) return;
+    setProjects((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, port } : item)),
+    );
+  }, []);
+
   useEffect(() => {
     const statusSub = listen<StatusEvent>("project-status", (event) => {
-      const { id, status, pid, exitCode } = event.payload;
+      const { id, status, pid, port, exitCode } = event.payload;
+      if (status === "running" && port != null) {
+        applyProjectPort(id, port);
+      }
 
       if (status === "stopped") {
         const startedAt = startAt.current[id];
@@ -178,10 +188,14 @@ export function useProjects(notify: Notify) {
         };
       });
     });
+    const portSub = listen<{ id: string; port: number }>("project-port", (event) => {
+      applyProjectPort(event.payload.id, event.payload.port);
+    });
     return () => {
       void statusSub.then((fn) => fn());
+      void portSub.then((fn) => fn());
     };
-  }, [notify]);
+  }, [notify, applyProjectPort]);
 
   const loadTail = useCallback(async (id: string) => {
     try {
@@ -456,8 +470,21 @@ export function useProjects(notify: Notify) {
   const rescan = useCallback(async () => {
     setScanning(true);
     try {
-      const list = await rescanProjects();
+      const [list, running] = await Promise.all([rescanProjects(), listRunning()]);
       setProjects(list);
+      setRuns(
+        Object.fromEntries(
+          running.map((item) => [
+            item.id,
+            {
+              status: "running",
+              pid: item.pid,
+              startedAt: item.startedAt,
+              command: item.command,
+            } as RunState,
+          ]),
+        ),
+      );
       notify(`重新扫描完成，共 ${list.length} 个项目`);
     } catch (error) {
       notify(String(error), "error");

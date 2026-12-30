@@ -496,6 +496,10 @@ pub fn sync_port(app: &AppHandle, project_id: &str, port: u16) {
         if let (Ok(store), Ok(projects)) = (state.store.lock(), state.projects.lock()) {
             save_projects(&store, &projects);
         }
+        let _ = app.emit(
+            "project-port",
+            serde_json::json!({ "id": project_id, "port": port }),
+        );
     }
 }
 

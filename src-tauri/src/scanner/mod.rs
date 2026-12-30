@@ -35,6 +35,8 @@ pub struct Project {
     pub version: Option<String>,
     pub start_command: String,
     pub port: Option<u16>,
+    #[serde(default)]
+    pub base_path: Option<String>,
     pub description: Option<String>,
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,

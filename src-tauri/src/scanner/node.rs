@@ -46,8 +46,11 @@ pub fn detect(dir: &Path) -> Option<Project> {
         .or_else(|| env_port(dir))
         .or_else(|| framework_port(framework.as_deref()));
     let scripts = script_items(pm, json.get("scripts"));
+    if scripts.is_empty() {
+        return None;
+    }
 
-    Some(make_project(
+    let mut project = make_project(
         dir,
         "node",
         name,
@@ -57,7 +60,9 @@ pub fn detect(dir: &Path) -> Option<Project> {
         port,
         description,
         scripts,
-    ))
+    );
+    project.base_path = vite_base(dir);
+    Some(project)
 }
 
 fn is_php_project(dir: &Path) -> bool {
@@ -183,6 +188,66 @@ fn framework_port(framework: Option<&str>) -> Option<u16> {
         Some("Vue") => Some(8080),
         _ => None,
     }
+}
+
+/// 读取 Vite 配置中的 base 路径（仅识别字面量，如 base: '/base/'）
+fn vite_base(dir: &Path) -> Option<String> {
+    for file in [
+        "vite.config.ts",
+        "vite.config.js",
+        "vite.config.mjs",
+        "vite.config.cjs",
+        "vite.config.mts",
+        "vite.config.cts",
+    ] {
+        let Some(text) = read_text(&dir.join(file)) else {
+            continue;
+        };
+        if let Some(base) = base_after_key(&text) {
+            return Some(base);
+        }
+    }
+    None
+}
+
+fn base_after_key(text: &str) -> Option<String> {
+    let mut search = text;
+    while let Some(index) = search.find("base") {
+        let before = search[..index].chars().next_back();
+        let after_key = &search[index + 4..];
+        search = after_key;
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$') {
+            continue;
+        }
+        let rest = after_key.trim_start();
+        let Some(rest) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) else {
+            continue;
+        };
+        let tail = &rest[1..];
+        let Some(end) = tail.find(quote) else {
+            continue;
+        };
+        if let Some(base) = normalize_base(&tail[..end]) {
+            return Some(base);
+        }
+    }
+    None
+}
+
+fn normalize_base(raw: &str) -> Option<String> {
+    let value = raw.trim();
+    if !value.starts_with('/') {
+        return None;
+    }
+    let trimmed = value.trim_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(format!("/{trimmed}/"))
 }
 
 /// 读取框架配置中显式声明的端口

@@ -82,12 +82,10 @@ export const getLanAddress = () => {
   return lanAddressPromise;
 };
 
-export const getProjectUrl = async (port: number) => {
-  const host = (await getLanAddress()) ?? "localhost";
-  return `http://${host}:${port}`;
-};
+export const getProjectUrl = async (port: number, basePath?: string | null) =>
+  `http://localhost:${port}${basePath ?? ""}`;
 
-export const getProjectShareUrl = async (port: number) => {
+export const getProjectShareUrl = async (port: number, basePath?: string | null) => {
   const host = await getLanAddress();
-  return host ? `http://${host}:${port}` : null;
+  return host ? `http://${host}:${port}${basePath ?? ""}` : null;
 };

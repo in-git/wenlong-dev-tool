@@ -96,6 +96,9 @@ fn scan_and_add(state: State<'_, AppState>, path: String) -> Result<AddOutcome, 
                 if existing.port.is_none() || scanner::declared_port(&project.start_command, &project.scripts).is_some() {
                     existing.port = project.port;
                 }
+                if project.base_path.is_some() {
+                    existing.base_path = project.base_path.clone();
+                }
                 if existing.kind == "java" {
                     if is_generated_java_command(&existing.start_command)
                         && !project.start_command.is_empty()
@@ -188,62 +191,55 @@ fn reorder_roots(state: State<'_, AppState>, roots: Vec<String>) -> Result<(), S
 #[tauri::command]
 fn rescan_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
     let inner = state.inner();
-    let paths: Vec<String> = inner
+    let roots: Vec<String> = inner
+        .roots
+        .lock()
+        .map_err(|_| "状态锁定失败")?
+        .clone();
+    let existing: Vec<Project> = inner
         .projects
         .lock()
         .map_err(|_| "状态锁定失败")?
-        .iter()
-        .map(|project| project.path.clone())
-        .collect();
-    let run_counts: std::collections::HashMap<String, i64> = inner
-        .projects
-        .lock()
-        .map(|projects| {
-            projects
-                .iter()
-                .map(|project| (project.path.to_lowercase(), project.run_count))
-                .collect()
-        })
-        .unwrap_or_default();
-    let aliases: std::collections::HashMap<String, Option<String>> = inner
-        .projects
-        .lock()
-        .map(|projects| {
-            projects
-                .iter()
-                .map(|project| (project.path.to_lowercase(), project.alias.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+        .clone();
 
-    if let Ok(mut projects) = inner.projects.lock() {
-        projects.clear();
-    }
-
-    let mut seen: Vec<String> = Vec::new();
-    for path in paths {
-        let root = Path::new(&path);
-        if !root.exists() {
+    let mut next: Vec<Project> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let now = process::now_ms() as i64;
+    for root in &roots {
+        let path = Path::new(root);
+        if !path.exists() {
             continue;
         }
-        for mut project in scanner::scan(root).projects {
-            if seen.iter().any(|item| item.eq_ignore_ascii_case(&project.path)) {
+        for mut project in scanner::scan(path).projects {
+            if !seen.insert(project.path.to_lowercase()) {
                 continue;
             }
-            seen.push(project.path.clone());
-            project.added_at = process::now_ms() as i64;
-            project.run_count = run_counts
-                .get(&project.path.to_lowercase())
-                .copied()
-                .unwrap_or(0);
-            project.alias = aliases
-                .get(&project.path.to_lowercase())
-                .cloned()
-                .flatten();
-            if let Ok(mut projects) = inner.projects.lock() {
-                projects.push(project);
+            if let Some(old) = existing
+                .iter()
+                .find(|item| item.path.eq_ignore_ascii_case(&project.path))
+            {
+                project.id = old.id.clone();
+                project.alias = old.alias.clone();
+                project.run_count = old.run_count;
+                project.added_at = old.added_at;
+                if project.port.is_none() {
+                    project.port = old.port;
+                }
+                if project.base_path.is_none() {
+                    project.base_path = old.base_path.clone();
+                }
+                if old.kind == "java" && !is_generated_java_command(&old.start_command) {
+                    project.start_command = old.start_command.clone();
+                }
+            } else {
+                project.added_at = now;
             }
+            next.push(project);
         }
+    }
+
+    if let Ok(mut projects) = inner.projects.lock() {
+        *projects = next;
     }
 
     // 重新扫描不会停止正在运行的进程，仅清理已不存在项目的记录
@@ -513,7 +509,7 @@ fn start_inner(
 
     let _ = app.emit(
         "project-status",
-        serde_json::json!({ "id": id, "status": "running", "pid": pid }),
+        serde_json::json!({ "id": id, "status": "running", "pid": pid, "port": desired_port }),
     );
     Ok(pid)
 }

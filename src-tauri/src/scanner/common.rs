@@ -46,6 +46,7 @@ pub fn make_project(
         version,
         start_command,
         port,
+        base_path: None,
         description,
         scripts,
         added_at: 0,

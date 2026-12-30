@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { getProjectShareUrl, getProjectUrl } from "../../../api";
 
-export function useProjectUrl(port?: number | null) {
-  const [url, setUrl] = useState(port ? `http://localhost:${port}` : "");
+export function useProjectUrl(port?: number | null, basePath?: string | null) {
+  const [url, setUrl] = useState(port ? `http://localhost:${port}${basePath ?? ""}` : "");
 
   useEffect(() => {
     if (!port) {
@@ -10,19 +10,19 @@ export function useProjectUrl(port?: number | null) {
       return;
     }
     let active = true;
-    setUrl(`http://localhost:${port}`);
-    getProjectUrl(port).then((value) => {
+    setUrl(`http://localhost:${port}${basePath ?? ""}`);
+    getProjectUrl(port, basePath).then((value) => {
       if (active) setUrl(value);
     });
     return () => {
       active = false;
     };
-  }, [port]);
+  }, [port, basePath]);
 
   return url;
 }
 
-export function useProjectShareUrl(port?: number | null) {
+export function useProjectShareUrl(port?: number | null, basePath?: string | null) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -32,13 +32,13 @@ export function useProjectShareUrl(port?: number | null) {
     }
     let active = true;
     setUrl(null);
-    getProjectShareUrl(port).then((value) => {
+    getProjectShareUrl(port, basePath).then((value) => {
       if (active) setUrl(value);
     });
     return () => {
       active = false;
     };
-  }, [port]);
+  }, [port, basePath]);
 
   return url;
 }

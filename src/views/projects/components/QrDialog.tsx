@@ -15,7 +15,7 @@ interface Props {
 }
 
 export default function QrDialog({ project, onClose }: Props) {
-  const url = useProjectShareUrl(project?.port);
+  const url = useProjectShareUrl(project?.port, project?.basePath);
 
   return (
     <Dialog

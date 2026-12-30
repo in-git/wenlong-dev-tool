@@ -57,7 +57,7 @@ export default function ProjectDetail({
   const meta = kindMeta(project.kind);
   const status = run?.status ?? "stopped";
   const active = status === "running" || status === "starting";
-  const link = useProjectUrl(project.port);
+  const link = useProjectUrl(project.port, project.basePath);
   const command = run?.command || project.startCommand;
 
   const [script, setScript] = useState("");

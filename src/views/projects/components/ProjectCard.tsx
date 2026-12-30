@@ -39,7 +39,7 @@ interface Props {
   onStop: (id: string) => void;
   onRestart: (id: string) => void;
   onRemove: (project: Project) => void;
-  onOpenLink: (project: Project, url?: string) => void;
+  onOpenLink: (id: string, url?: string) => void;
   onReveal: (project: Project) => void;
   onCopyPath: (project: Project) => void;
   onShowQr: (project: Project) => void;
@@ -75,7 +75,7 @@ function ProjectCard({
   const pending = status === "starting" || status === "installing" || status === "stopping";
   const failed = status === "error";
   const stopped = status === "stopped";
-  const shareUrl = useProjectShareUrl(project.port);
+  const shareUrl = useProjectShareUrl(project.port, project.basePath);
   const [lanIp, setLanIp] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const suppressSelectRef = useRef(false);
@@ -313,7 +313,7 @@ function ProjectCard({
                     aria-label="打开链接"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenLink(project);
+                      onOpenLink(project.id);
                     }}
                   >
                     <Globe size={14} />
@@ -331,20 +331,31 @@ function ProjectCard({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent side="bottom" align="start" className="w-[230px]">
                     <DropdownMenuItem
-                      onSelect={() => onOpenLink(project, `http://localhost:${project.port}`)}
+                      onSelect={() =>
+                        onOpenLink(
+                          project.id,
+                          `http://localhost:${project.port}${project.basePath ?? ""}`,
+                        )
+                      }
                     >
                       <span>本地在线</span>
-                      <span className="font-mono text-[11px] text-ink-3">
+                      <span className="min-w-0 truncate font-mono text-[11px] text-ink-3">
                         localhost:{project.port}
+                        {project.basePath}
                       </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!lanIp}
-                      onSelect={() => onOpenLink(project, `http://${lanIp}:${project.port}`)}
+                      onSelect={() =>
+                        onOpenLink(
+                          project.id,
+                          `http://${lanIp}:${project.port}${project.basePath ?? ""}`,
+                        )
+                      }
                     >
                       <span>局域网在线</span>
-                      <span className="font-mono text-[11px] text-ink-3">
-                        {lanIp ? `${lanIp}:${project.port}` : "不可用"}
+                      <span className="min-w-0 truncate font-mono text-[11px] text-ink-3">
+                        {lanIp ? `${lanIp}:${project.port}${project.basePath ?? ""}` : "不可用"}
                       </span>
                     </DropdownMenuItem>
                   </DropdownMenuContent>

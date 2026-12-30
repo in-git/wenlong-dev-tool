@@ -26,6 +26,7 @@ export interface Project {
   version: string | null;
   startCommand: string;
   port: number | null;
+  basePath: string | null;
   description: string | null;
   scripts: ProjectScript[];
   addedAt: number;
@@ -52,6 +53,7 @@ export interface StatusEvent {
   id: string;
   status: RunStatus;
   pid?: number;
+  port?: number | null;
   exitCode?: number | null;
 }
 
