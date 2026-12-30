@@ -8,16 +8,18 @@
 
   --wl-bg: #f2f2f5;
   --wl-bg-2: #fafafc;
+  --wl-list: #f6f7fb;
   --wl-surface: #ffffff;
   --wl-surface-elevated: #fafafc;
-  --wl-sidebar: #f6f6f9;
-  --wl-titlebar: #f6f6f9;
+  --wl-sidebar: #dde5f2;
+  --wl-sidebar-active: rgba(255, 255, 255, 0.78);
+  --wl-titlebar: #dde5f2;
   --wl-border: rgba(0, 0, 0, 0.08);
   --wl-border-strong: rgba(0, 0, 0, 0.14);
   --wl-hover: rgba(0, 0, 0, 0.045);
   --wl-text: #1d1d1f;
   --wl-text-2: #6e6e73;
-  --wl-text-3: #98989d;
+  --wl-text-3: #858a96;
   --wl-accent: #007aff;
   --wl-accent-soft: rgba(0, 122, 255, 0.12);
   --wl-green: #34c759;
@@ -41,10 +43,12 @@
 :root[data-theme="dark"] {
   --wl-bg: #1a1a1c;
   --wl-bg-2: #202022;
-  --wl-surface: #242426;
-  --wl-surface-elevated: #262629;
-  --wl-sidebar: #1c1c1e;
-  --wl-titlebar: #1e1e20;
+  --wl-list: #22242a;
+  --wl-surface: #2c2e35;
+  --wl-surface-elevated: #2e3038;
+  --wl-sidebar: #11151e;
+  --wl-sidebar-active: rgba(255, 255, 255, 0.09);
+  --wl-titlebar: #11151e;
   --wl-border: rgba(255, 255, 255, 0.09);
   --wl-border-strong: rgba(255, 255, 255, 0.16);
   --wl-hover: rgba(255, 255, 255, 0.06);
@@ -68,9 +72,11 @@
 @theme inline {
   --color-canvas: var(--wl-bg);
   --color-canvas-2: var(--wl-bg-2);
+  --color-list: var(--wl-list);
   --color-surface: var(--wl-surface);
   --color-surface-elevated: var(--wl-surface-elevated);
   --color-sidebar: var(--wl-sidebar);
+  --color-sidebar-active: var(--wl-sidebar-active);
   --color-titlebar: var(--wl-titlebar);
   --color-line: var(--wl-border);
   --color-line-strong: var(--wl-border-strong);

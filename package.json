@@ -1,8 +1,8 @@
 {
-  "name": "wenlong-toolbox",
+  "name": "wenlong-project-manager",
   "private": true,
   "version": "0.1.0",
-  "description": "文龙开发工具箱 - 开发者项目聚合启动器",
+  "description": "文龙项目管理器 - 开发者项目聚合启动器",
   "type": "module",
   "scripts": {
     "dev": "vite",

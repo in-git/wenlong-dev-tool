@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { version } from "../../../../package.json";
 import { isAutostartEnabled, setAutostart } from "../../../api";
 import type { Notify } from "../hooks/useProjects";
 import {
@@ -65,6 +66,10 @@ export default function SettingsDialog({ open, onClose, notify }: Props) {
               }`}
             />
           </button>
+        </div>
+        <div className="mt-1 flex items-center justify-between border-t border-line pt-3 text-[12px] text-ink-3">
+          <span>版本</span>
+          <span className="font-mono">v{version}</span>
         </div>
       </DialogContent>
     </Dialog>

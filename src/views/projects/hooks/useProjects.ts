@@ -428,7 +428,7 @@ export function useProjects(notify: Notify) {
             if (outcome.added.length > 0) {
               notify("添加成功");
             } else if (outcome.duplicates.length > 0) {
-              notify("项目已在工具箱中");
+              notify("项目已在项目管理器中");
             } else {
               notify("没有识别到可运行的项目", "error");
             }

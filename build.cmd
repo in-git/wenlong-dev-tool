@@ -11,7 +11,7 @@ if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 del /q "%OUTDIR%\*.msi" 2>nul
 del /q "%OUTDIR%\*-setup.exe" 2>nul
 set "BUNDLE=%CARGO_TARGET_DIR%"
-if not defined BUNDLE set "BUNDLE=D:\data\wenlong-toolbox-target"
+if not defined BUNDLE set "BUNDLE=D:\data\wenlong-project-manager-target"
 set "BUNDLE=%BUNDLE%\release\bundle"
 copy /y "%BUNDLE%\msi\*.msi" "%OUTDIR%\" >nul
 copy /y "%BUNDLE%\nsis\*-setup.exe" "%OUTDIR%\" >nul

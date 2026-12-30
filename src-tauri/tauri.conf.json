@@ -1,9 +1,9 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Wenlong Toolbox",
-  "mainBinaryName": "wenlong-toolbox",
+  "productName": "Wenlong Project Manager",
+  "mainBinaryName": "wenlong-project-manager",
   "version": "0.1.0",
-  "identifier": "com.wenlong.toolbox",
+  "identifier": "com.wenlong.project-manager",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",

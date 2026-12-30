@@ -395,7 +395,7 @@ export default function ProjectDetail({
                 className="mx-auto mb-1 mt-auto rounded-[6px] border-0 bg-transparent px-2 py-1 text-[11.5px] text-ink-3 hover:bg-[rgba(255,59,48,0.1)] hover:text-red"
                 onClick={onRemove}
               >
-                从工具箱移除
+                从项目管理器移除
               </button>
             </aside>
           ) : null}

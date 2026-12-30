@@ -423,8 +423,8 @@ export default function ProjectsView() {
       ) : null}
 
       <main
-        className={`group/main flex min-w-0 flex-1 flex-col${
-          sidebarCollapsed ? " is-sidebar-collapsed" : ""
+        className={`group/main flex min-w-0 flex-1 flex-col bg-list ${
+          sidebarCollapsed ? "is-sidebar-collapsed" : ""
         }`}
       >
         <div className="flex items-center justify-between gap-3 px-6 pb-3 pt-4">
@@ -610,7 +610,7 @@ export default function ProjectsView() {
       <ConfirmDialog
         open={pendingRemove !== null}
         title="删除项目"
-        message={`确定从工具箱移除「${pendingRemove ? projectLabel(pendingRemove) : ""}」吗？若项目正在运行会先终止进程，项目文件不会被删除。`}
+        message={`确定从项目管理器移除「${pendingRemove ? projectLabel(pendingRemove) : ""}」吗？若项目正在运行会先终止进程，项目文件不会被删除。`}
         onClose={() => setPendingRemove(null)}
         onConfirm={() => void confirmRemove()}
       />
@@ -618,7 +618,7 @@ export default function ProjectsView() {
       <ConfirmDialog
         open={pendingRemoveRoot !== null}
         title="删除文件夹"
-        message={`确定从工具箱移除文件夹「${pendingRemoveRoot ? folderName(pendingRemoveRoot) : ""}」及其 ${
+        message={`确定从项目管理器移除文件夹「${pendingRemoveRoot ? folderName(pendingRemoveRoot) : ""}」及其 ${
           pendingRemoveRoot ? rootCounts[normalizePath(pendingRemoveRoot).toLowerCase()] ?? 0 : 0
         } 个项目吗？运行中的项目会先终止进程，项目文件不会被删除。`}
         onClose={() => setPendingRemoveRoot(null)}

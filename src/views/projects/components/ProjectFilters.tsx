@@ -55,7 +55,7 @@ export default function ProjectFilters({
   );
 
   return (
-    <aside className="flex w-[228px] shrink-0 animate-sidebar-in flex-col border-r border-line bg-sidebar px-[10px] pb-2 pt-[10px] max-[1020px]:w-[200px]">
+    <aside className="flex w-[228px] shrink-0 animate-sidebar-in flex-col border-r border-line-strong bg-sidebar px-[10px] pb-2 pt-[10px] max-[1020px]:w-[200px]">
       <div className="flex h-9 items-center justify-between px-2">
         <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">
           文件夹
@@ -104,15 +104,14 @@ export default function ProjectFilters({
         </SortableContext>
       </DndContext>
 
-      <div className="mt-auto flex items-center justify-between border-t border-line px-2 pb-[2px] pt-2 text-[11px] text-ink-3">
-        <span>版本 0.1.0</span>
+      <div className="mt-auto flex items-center justify-start border-t border-line px-2 pb-[2px] pt-2">
         <Tip label="设置" placement="right">
           <button
-            className="grid size-6 place-items-center rounded-[6px] border-0 bg-transparent p-0 text-ink-3 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink"
+            className="grid size-7 place-items-center rounded-[7px] border border-line-strong bg-surface text-ink-2 transition-[background,color] duration-[120ms] hover:bg-hover hover:text-ink"
             onClick={onOpenSettings}
             aria-label="设置"
           >
-            <Settings size={13} />
+            <Settings size={14} />
           </button>
         </Tip>
       </div>
@@ -154,7 +153,7 @@ const SortableFolder = memo(function SortableFolder({
     <div
       ref={setNodeRef}
       className={`group/nav flex touch-none items-center rounded-[7px] transition-[background] duration-[120ms] ${
-        active ? "bg-pill" : "hover:bg-hover"
+        active ? "bg-sidebar-active" : "hover:bg-hover"
       }`}
       style={style}
       {...attributes}

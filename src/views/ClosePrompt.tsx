@@ -21,9 +21,9 @@ export default function ClosePrompt({ open, onClose }: Props) {
       }}
     >
       <DialogContent>
-        <DialogTitle>关闭工具箱</DialogTitle>
+        <DialogTitle>关闭项目管理器</DialogTitle>
         <DialogDescription className="m-0 text-[13px] leading-[1.55] text-ink-2">
-          关闭界面不会停止正在运行的项目。选择「后台运行」将从托盘继续驻留；选择「退出程序」会关闭工具箱，项目仍在后台继续运行。
+          关闭界面不会停止正在运行的项目。选择「后台运行」将从托盘继续驻留；选择「退出程序」会关闭项目管理器，项目仍在后台继续运行。
         </DialogDescription>
         <DialogFooter>
           <button
